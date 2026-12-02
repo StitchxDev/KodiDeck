@@ -1,0 +1,140 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build macOS App & Package
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16 or newer
+        run: |
+          if ! xcodebuild -version | grep -Eq "Xcode (1[6-9]|[2-9][0-9])"; then
+            XCODE_APP=$(ls -d /Applications/Xcode_1[6-9]*.app /Applications/Xcode_[2-9][0-9]*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$XCODE_APP" ]; then
+              sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+            fi
+          fi
+          xcodebuild -version
+
+      - name: Run unit checks
+        run: |
+          swiftc KodiDeck/Addons.swift KodiDeck/Connection.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift Tests/RemoteChecks.swift -o /tmp/kodi-deck-checks
+          /tmp/kodi-deck-checks
+          swiftc KodiDeck/KodiDiscovery.swift Tests/DiscoveryChecks.swift -o /tmp/kodi-discovery-checks
+          /tmp/kodi-discovery-checks
+          swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift Tests/TMDbChecks.swift -o /tmp/kodi-tmdb-checks
+          /tmp/kodi-tmdb-checks
+
+      - name: Build Universal Release app
+        run: |
+          xcodebuild -project "Kodi Deck.xcodeproj" \
+            -scheme "Kodi Deck" \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -derivedDataPath build/DerivedData \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+          codesign --verify --deep --strict "build/DerivedData/Build/Products/Release/Kodi Deck.app"
+
+      - name: Package DMG and PKG
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          APP_PATH="build/DerivedData/Build/Products/Release/Kodi Deck.app"
+          DIST_DIR="build/dist"
+          DMG_STAGE="build/dmg-stage"
+
+          rm -rf "$DIST_DIR" "$DMG_STAGE"
+          mkdir -p "$DIST_DIR" "$DMG_STAGE"
+
+          # Create DMG (drag-and-drop to /Applications)
+          ditto "$APP_PATH" "$DMG_STAGE/Kodi Deck.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "Kodi Deck ${VERSION}" \
+            -srcfolder "$DMG_STAGE" \
+            -ov -format UDZO \
+            "$DIST_DIR/Kodi-Deck-${VERSION}.dmg"
+
+          # Create PKG installer targeting /Applications
+          pkgbuild --component "$APP_PATH" \
+            --identifier "io.kodideck.remote" \
+            --version "$VERSION" \
+            --install-location "/Applications" \
+            "$DIST_DIR/Kodi-Deck-${VERSION}.pkg"
+
+          DMG_SHA=$(shasum -a 256 "$DIST_DIR/Kodi-Deck-${VERSION}.dmg" | awk '{print $1}')
+          PKG_SHA=$(shasum -a 256 "$DIST_DIR/Kodi-Deck-${VERSION}.pkg" | awk '{print $1}')
+          (cd "$DIST_DIR" && shasum -a 256 "Kodi-Deck-${VERSION}.dmg" "Kodi-Deck-${VERSION}.pkg" > SHA256SUMS.txt)
+
+          VERSION="$VERSION" DMG_SHA="$DMG_SHA" PKG_SHA="$PKG_SHA" python3 - <<'PY'
+          import os, pathlib
+
+          version = os.environ["VERSION"]
+          dmg_sha = os.environ["DMG_SHA"]
+          pkg_sha = os.environ["PKG_SHA"]
+
+          notes = f"""## Kodi Deck v{version}
+
+          Native macOS SwiftUI remote for Kodi (Universal binary for Apple Silicon & Intel, macOS 14.0+).
+
+          ### Highlights
+          - **Kodi Add-on Search & Source Picker:** Search installed **POV**, **Umbrella**, **Red Light**, and **Fen Light** add-ons over HTTP/HTTPS JSON-RPC 2.0 and launch manual source selection on your TV.
+          - **TMDb Cover Art & Movie Details:** Optional TMDb API v3 integration (`⇧⌘,`) fetching posters, backdrops, ratings, runtime, genres, certifications, director, and cast with concurrent loading and in-memory caching.
+          - **Discovery & Remote Controls:** Bonjour (`_xbmc-jsonrpc-h._tcp`) discovery resolving LAN IPv4 addresses, D-pad & playback controls, keyboard shortcuts (`⌥⌘` arrows / Return / Delete), and **Type on TV** text input.
+          - **Local App Data Storage:** Kodi passwords and optional TMDb credentials stay in local app preferences (`UserDefaults`) with zero third-party package dependencies.
+
+          ### Downloads
+          - **`Kodi-Deck-{version}.dmg`** — Disk image with `Kodi Deck.app` (drag into **Applications**).
+          - **`Kodi-Deck-{version}.pkg`** — Standard macOS installer package placing `Kodi Deck.app` in `/Applications`.
+
+          > **First-launch macOS note:** This build is ad-hoc signed without a paid Apple Developer ID certificate. If Gatekeeper displays a verification dialog on first open, go to **System Settings → Privacy & Security** and click **Open Anyway**. Grant **Local Network** permission if macOS prompts.
+
+          ### SHA-256 Checksums
+          ```text
+          {dmg_sha}  Kodi-Deck-{version}.dmg
+          {pkg_sha}  Kodi-Deck-{version}.pkg
+          ```
+          """
+          import textwrap
+          pathlib.Path("build/release-notes.md").write_text(textwrap.dedent(notes), encoding="utf-8")
+          PY
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          DIST_DIR="build/dist"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              "$DIST_DIR/Kodi-Deck-${VERSION}.dmg" \
+              "$DIST_DIR/Kodi-Deck-${VERSION}.pkg" \
+              "$DIST_DIR/SHA256SUMS.txt" \
+              --clobber
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "Kodi Deck ${GITHUB_REF_NAME}" \
+              --notes-file build/release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              "$DIST_DIR/Kodi-Deck-${VERSION}.dmg" \
+              "$DIST_DIR/Kodi-Deck-${VERSION}.pkg" \
+              "$DIST_DIR/SHA256SUMS.txt" \
+              --title "Kodi Deck ${GITHUB_REF_NAME}" \
+              --notes-file build/release-notes.md
+          fi

@@ -1,5 +1,13 @@
 .DS_Store
+.swarm/
 DerivedData/
 build/
+.build/
 xcuserdata/
 *.app/
+*.dmg
+*.pkg
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.hmap
