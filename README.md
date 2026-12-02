@@ -7,9 +7,9 @@
 **A native macOS SwiftUI remote for Kodi** — search **POV**, **Umbrella**, **Red Light**, and **Fen Light** with TMDb artwork and drive the source picker on your TV.
 
 <p>
-  <a href="https://github.com/StitchxDev/KodiDeck/releases/latest"><img src="https://img.shields.io/github/v/release/StitchxDev/KodiDeck?style=flat-square&labelColor=131416&color=C2F58C" alt="Latest Release" /></a>
-  <a href="https://github.com/StitchxDev/KodiDeck/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/StitchxDev/KodiDeck/release.yml?branch=main&style=flat-square&label=build&labelColor=131416" alt="Build Status" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/StitchxDev/KodiDeck?style=flat-square&color=24272E&labelColor=131416" alt="MIT License" /></a>
+  <a href="https://github.com/StitchxDev/KodiDeck/releases/latest"><img src="https://img.shields.io/github/v/release/StitchxDev/KodiDeck?style=flat-square&label=release&labelColor=131416&color=C2F58C" alt="Latest Release" /></a>
+  <a href="https://github.com/StitchxDev/KodiDeck/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/StitchxDev/KodiDeck/release.yml?branch=main&style=flat-square&logo=github&label=build&labelColor=131416" alt="Build Status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/StitchxDev/KodiDeck?style=flat-square&label=license&color=24272E&labelColor=131416" alt="MIT License" /></a>
   <a href="https://github.com/StitchxDev/KodiDeck/stargazers"><img src="https://img.shields.io/github/stars/StitchxDev/KodiDeck?style=flat-square&color=24272E&labelColor=131416" alt="GitHub Stars" /></a>
 </p>
 <p>
