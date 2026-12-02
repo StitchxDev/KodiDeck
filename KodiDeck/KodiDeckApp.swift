@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @main
@@ -53,9 +54,7 @@ struct DeckView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 11) {
-                Image(systemName: "dot.radiowaves.right").font(.system(size: 21, weight: .bold))
-                    .foregroundStyle(Ink.base).frame(width: 33, height: 33)
-                    .background(Ink.mint, in: RoundedRectangle(cornerRadius: 9))
+                appLogo
                 Text("Kodi Deck").font(.system(size: 18, weight: .bold))
                 Spacer()
                 Button { model.showTMDbSettings = true } label: {
@@ -105,6 +104,22 @@ struct DeckView: View {
             get: { model.selectedMovieID.map(MovieSelection.init) },
             set: { model.selectedMovieID = $0?.id }
         )
+    }
+
+    @ViewBuilder
+    private var appLogo: some View {
+        if let image = Bundle.main.url(forResource: "AppLogo", withExtension: "png").flatMap(NSImage.init(contentsOf:))
+            ?? NSApp.applicationIconImage {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 34, height: 34)
+        } else {
+            Image(systemName: "dot.radiowaves.right").font(.system(size: 21, weight: .bold))
+                .foregroundStyle(Ink.base).frame(width: 33, height: 33)
+                .background(Ink.mint, in: RoundedRectangle(cornerRadius: 9))
+        }
     }
 
     private var moviePanel: some View {

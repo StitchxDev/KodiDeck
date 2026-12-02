@@ -227,6 +227,7 @@ swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift
 │   ├── TMDbSheet.swift         TMDb API key/token verification & settings sheet
 │   ├── MovieResultViews.swift  Search result rows & movie detail sheet
 │   ├── RemoteView.swift        D-pad, playback controls, keyboard text input
+│   ├── AppLogo.png             In-app header logo asset
 │   └── AppIcon.icns            macOS application icon bundle
 ├── Tests/
 │   ├── RemoteChecks.swift      JSON-RPC, add-on URLs, and app-data storage tests
@@ -236,7 +237,7 @@ swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift
 │   └── release.yml             CI test, Universal build, DMG/PKG & GitHub Release workflow
 ├── docs/
 │   └── icon.png                App icon preview rendered in README
-├── Info.plist                  App metadata, version (0.1.0), Bonjour & ATS rules
+├── Info.plist                  App metadata, bundle version (0.1.1), Bonjour & ATS rules
 ├── LICENSE                     MIT License
 └── Kodi Deck.xcodeproj         Xcode project configuration
 ```
