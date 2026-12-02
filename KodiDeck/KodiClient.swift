@@ -110,6 +110,10 @@ struct KodiClient {
         try await call("Player.Open", ["item": ["file": movie.sourcePath]])
     }
 
+    func requestSources(_ movie: Movie, in addon: Addon) async throws {
+        try await call("Player.Open", ["item": ["file": movie.playbackPath(for: addon)]])
+    }
+
     func kodiFocus() async throws -> String {
         let result = try await call("XBMC.GetInfoLabels", ["labels": ["System.CurrentWindow", "System.CurrentControl", "ListItem.Label"]])
         let values = result as? [String: String] ?? [:]

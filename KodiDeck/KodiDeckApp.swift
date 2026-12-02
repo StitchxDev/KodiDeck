@@ -8,11 +8,11 @@ struct KodiDeckApp: App {
     var body: some Scene {
         Window("Kodi Deck", id: "deck") {
             DeckView(model: model)
-                .frame(minWidth: 810, minHeight: 630)
+                .frame(minWidth: 840, minHeight: 650)
                 .preferredColorScheme(.dark)
                 .task { await model.restore() }
         }
-        .defaultSize(width: 990, height: 730)
+        .defaultSize(width: 1020, height: 740)
         .commands {
             CommandMenu("Remote") {
                 ForEach(NavigationKey.allCases) { key in
@@ -25,6 +25,8 @@ struct KodiDeckApp: App {
                     .keyboardShortcut(",", modifiers: .command)
                 Button("TMDb Settings…") { model.showTMDbSettings = true }
                     .keyboardShortcut(",", modifiers: [.command, .shift])
+                Button("Trakt Account…") { model.showTraktSettings = true }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
             }
         }
     }
@@ -57,6 +59,14 @@ struct DeckView: View {
                 appLogo
                 Text("Kodi Deck").font(.system(size: 18, weight: .bold))
                 Spacer()
+                Button { model.showTraktSettings = true } label: {
+                    HStack(spacing: 7) {
+                        Circle().fill(traktDotColor).frame(width: 7, height: 7)
+                        Text(traktButtonLabel)
+                        Image(systemName: "list.bullet.rectangle")
+                    }.font(.system(size: 12)).padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Ink.raised, in: Capsule())
+                }.buttonStyle(.plain).help("Configure Trakt account for Watchlist and custom lists")
                 Button { model.showTMDbSettings = true } label: {
                     HStack(spacing: 7) {
                         Circle().fill(model.hasTMDbKey ? Ink.mint : Ink.muted).frame(width: 7, height: 7)
@@ -76,7 +86,7 @@ struct DeckView: View {
             }.padding(.horizontal, 25).frame(height: 63)
             Rectangle().fill(Ink.line).frame(height: 1)
             HStack(spacing: 0) {
-                moviePanel
+                leftPanel
                 Rectangle().fill(Ink.line).frame(width: 1)
                 RemoteView(model: model).frame(width: 286)
             }
@@ -85,13 +95,11 @@ struct DeckView: View {
         .tint(Ink.mint)
         .sheet(isPresented: $model.showConnection) { ConnectionSheet(model: model) }
         .sheet(isPresented: $model.showTMDbSettings) { TMDbSheet(model: model) }
-        .sheet(item: detailSelection) { selection in
-            if let movie = model.results.first(where: { $0.id == selection.id }) {
-                MovieDetailSheet(
-                    movie: movie,
-                    addonName: model.addon.rawValue,
-                    launching: model.launching
-                ) {
+        .sheet(isPresented: $model.showTraktSettings) { TraktSheet(model: model) }
+        .sheet(isPresented: $model.showNewTraktList) { NewTraktListSheet(model: model) }
+        .sheet(item: $model.detailTarget) { _ in
+            if let movie = model.selectedMovie {
+                MovieDetailSheet(model: model, movie: movie) {
                     model.sources(movie)
                 }
             }
@@ -99,11 +107,17 @@ struct DeckView: View {
         .task(id: model.generation) { await model.observeTV() }
     }
 
-    private var detailSelection: Binding<MovieSelection?> {
-        Binding(
-            get: { model.selectedMovieID.map(MovieSelection.init) },
-            set: { model.selectedMovieID = $0?.id }
-        )
+    private var traktDotColor: Color {
+        if model.hasTraktAuth { return Ink.mint }
+        if model.traktNeedsReauth { return .orange }
+        return Ink.muted
+    }
+
+    private var traktButtonLabel: String {
+        if model.hasTraktAuth {
+            return model.traktUsername.map { "@\($0)" } ?? "Trakt"
+        }
+        return model.traktNeedsReauth ? "Reconnect Trakt" : "Connect Trakt"
     }
 
     @ViewBuilder
@@ -122,7 +136,110 @@ struct DeckView: View {
         }
     }
 
-    private var moviePanel: some View {
+    private var leftPanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            tabBar
+            statusBanners
+            switch model.activeTab {
+            case .search:
+                movieSearchContent
+            case .watchlist:
+                TraktWatchlistView(model: model)
+            case .lists:
+                TraktListsView(model: model)
+            }
+        }
+        .padding(25)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 8) {
+            ForEach(DeckTab.allCases) { tab in
+                let active = model.activeTab == tab
+                Button {
+                    model.activeTab = tab
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tabSymbol(tab))
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(tabTitle(tab))
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(active ? Ink.mint : Ink.muted)
+                    .background(active ? Ink.mint.opacity(0.09) : Ink.panel, in: Capsule())
+                    .overlay(Capsule().strokeBorder(active ? Ink.mint.opacity(0.5) : Ink.line))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+            Spacer()
+        }
+    }
+
+    private func tabSymbol(_ tab: DeckTab) -> String {
+        switch tab {
+        case .search: "magnifyingglass"
+        case .watchlist: "bookmark.fill"
+        case .lists: "list.bullet.rectangle"
+        }
+    }
+
+    private func tabTitle(_ tab: DeckTab) -> String {
+        switch tab {
+        case .search:
+            return "Search"
+        case .watchlist:
+            return model.hasTraktAuth ? "Watchlist (\(model.watchlistMovies.count))" : "Watchlist"
+        case .lists:
+            return model.hasTraktAuth ? "Lists (\(model.traktLists.count))" : "Lists"
+        }
+    }
+
+    @ViewBuilder
+    private var statusBanners: some View {
+        if !model.notice.isEmpty {
+            HStack(spacing: 8) {
+                Label(model.notice, systemImage: "info.circle")
+                    .foregroundStyle(Ink.mint).font(.callout).textSelection(.enabled)
+                Spacer()
+                Button { model.notice = "" } label: {
+                    Image(systemName: "xmark").font(.caption).foregroundStyle(Ink.muted)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        if !model.traktError.isEmpty {
+            HStack(spacing: 10) {
+                Label(model.traktError, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).font(.callout).textSelection(.enabled)
+                Spacer()
+                Button("Trakt settings") { model.showTraktSettings = true }
+                    .controlSize(.small)
+                Button { model.traktError = "" } label: {
+                    Image(systemName: "xmark").font(.caption).foregroundStyle(Ink.muted)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        if !model.tmdbError.isEmpty {
+            HStack(spacing: 10) {
+                Label(model.tmdbError, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange).font(.callout).textSelection(.enabled)
+                Spacer()
+                Button("TMDb settings") { model.showTMDbSettings = true }
+                    .controlSize(.small)
+                Button { model.tmdbError = "" } label: {
+                    Image(systemName: "xmark").font(.caption).foregroundStyle(Ink.muted)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var movieSearchContent: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Movie search").font(.system(size: 37, weight: .bold)).tracking(-1.4)
             HStack(spacing: 10) {
@@ -165,32 +282,33 @@ struct DeckView: View {
                 }
             }
             Divider()
-            if !model.notice.isEmpty {
-                Label(model.notice, systemImage: "info.circle")
-                    .foregroundStyle(Ink.mint).font(.callout).textSelection(.enabled)
-            }
-            if !model.tmdbError.isEmpty {
-                HStack(spacing: 10) {
-                    Label(model.tmdbError, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange).font(.callout).textSelection(.enabled)
-                    Spacer()
-                    Button("TMDb settings") { model.showTMDbSettings = true }
-                        .controlSize(.small)
-                }
-            }
             if model.client == nil {
-                empty("tv", "Connect your Fire Stick",
-                      model.connectionError.isEmpty ? "Connect to Kodi to search its add-ons and control the TV." : model.connectionError) {
+                DeckEmptyState(
+                    symbol: "tv",
+                    title: "Connect your Fire Stick",
+                    message: model.connectionError.isEmpty ? "Connect to Kodi to search its add-ons and control the TV." : model.connectionError
+                ) {
                     Button("Set up connection") { model.showConnection = true }.buttonStyle(AccentButton())
                         .disabled(model.connecting)
                 }
             } else if !model.ready {
-                empty("puzzlepiece.extension", "No supported add-ons enabled", "Enable POV, Umbrella, Red Light or Fen Light in Kodi, then reconnect.") { EmptyView() }
+                DeckEmptyState(
+                    symbol: "puzzlepiece.extension",
+                    title: "No supported add-ons enabled",
+                    message: "Enable POV, Umbrella, Red Light or Fen Light in Kodi, then reconnect."
+                ) { EmptyView() }
             } else if model.searching {
-                empty("magnifyingglass", "Searching \(model.addon.rawValue)…", model.query) { ProgressView().controlSize(.small) }
+                DeckEmptyState(
+                    symbol: "magnifyingglass",
+                    title: "Searching \(model.addon.rawValue)…",
+                    message: model.query
+                ) { ProgressView().controlSize(.small) }
             } else if model.results.isEmpty {
-                empty("film.stack", model.searched ? "No movies found" : "Find a movie",
-                      model.searched ? "Try a different title or add-on." : "Search for a title, then open its source picker on the TV.") { EmptyView() }
+                DeckEmptyState(
+                    symbol: "film.stack",
+                    title: model.searched ? "No movies found" : "Find a movie",
+                    message: model.searched ? "Try a different title or add-on." : "Search for a title, then open its source picker on the TV."
+                ) { EmptyView() }
             } else {
                 HStack {
                     SmallHeading("\(model.results.count) movie results")
@@ -203,48 +321,22 @@ struct DeckView: View {
                     }
                 }
                 if !model.hasTMDbKey {
-                    HStack(spacing: 10) {
-                        Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Ink.mint)
-                        Text("Add a free TMDb key to show cover art, ratings, runtime, and cast.")
-                            .font(.callout).foregroundStyle(Ink.muted)
-                        Spacer()
-                        Button("Set up TMDb") { model.showTMDbSettings = true }.controlSize(.small)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(Ink.panel, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Ink.line))
+                    TMDbSetupBanner(model: model)
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(model.results) { movie in
                             MovieResultRow(
+                                model: model,
                                 movie: movie,
-                                isEnriching: model.enrichingIDs.contains(movie.id),
-                                launching: model.launching,
                                 onSelectSources: { model.sources(movie) },
-                                onInspect: { model.selectedMovieID = movie.id }
+                                onInspect: { model.detailTarget = MovieDetailTarget(movie: movie, source: .search) }
                             )
                         }
                     }
                 }
             }
-        }.padding(25).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func empty<Accessory: View>(_ symbol: String, _ title: String, _ message: String,
-                                        @ViewBuilder accessory: () -> Accessory) -> some View {
-        VStack(spacing: 12) {
-            ZStack {
-                ForEach(0..<3) { ring in
-                    Circle().stroke(Ink.mint.opacity(0.17 - Double(ring) * 0.05), lineWidth: 1)
-                        .frame(width: CGFloat(52 + ring * 16), height: CGFloat(52 + ring * 16))
-                }
-                Image(systemName: symbol).font(.system(size: 21, weight: .medium)).foregroundStyle(Ink.mint)
-            }.frame(height: 88).accessibilityHidden(true)
-            Text(title).font(.system(size: 20, weight: .semibold))
-            Text(message).foregroundStyle(Ink.muted).multilineTextAlignment(.center).frame(maxWidth: 335)
-            accessory()
-        }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
 

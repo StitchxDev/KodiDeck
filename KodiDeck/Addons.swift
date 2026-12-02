@@ -1,5 +1,58 @@
 import Foundation
 
+enum MediaFormatting {
+    private static let inputDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private static let displayDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
+    static func runtime(_ minutes: Int?) -> String? {
+        guard let minutes, minutes > 0 else { return nil }
+        let hours = minutes / 60
+        let remaining = minutes % 60
+        if hours > 0 && remaining > 0 { return "\(hours)h \(remaining)m" }
+        if hours > 0 { return "\(hours)h" }
+        return "\(remaining)m"
+    }
+
+    static func rating(_ average: Double?, votes: Int) -> String? {
+        guard votes > 0, let average, average > 0 else { return nil }
+        return String(format: "%.1f", average)
+    }
+
+    static func releaseDate(_ raw: String) -> String? {
+        guard !raw.isEmpty else { return nil }
+        if let date = inputDateFormatter.date(from: raw) {
+            return displayDateFormatter.string(from: date)
+        }
+        return raw
+    }
+}
+
+struct TraktMovieInfo: Hashable, Sendable {
+    let tagline: String
+    let releaseDate: String
+    let runtimeMinutes: Int?
+    let rating: Double?
+    let voteCount: Int
+    let genres: [String]
+    let certification: String?
+    let listedAt: String?
+
+    var formattedRuntime: String? { MediaFormatting.runtime(runtimeMinutes) }
+    var formattedRating: String? { MediaFormatting.rating(rating, votes: voteCount) }
+    var formattedReleaseDate: String? { MediaFormatting.releaseDate(releaseDate) }
+}
+
 struct Movie: Identifiable, Hashable {
     var id: String { sourcePath }
     let title: String
@@ -8,8 +61,11 @@ struct Movie: Identifiable, Hashable {
     let sourcePath: String
     let tmdbID: Int?
     let imdbID: String?
+    let traktID: Int?
+    let traktSlug: String?
     let fallbackPosterURL: URL?
     let fallbackBackdropURL: URL?
+    var traktInfo: TraktMovieInfo?
     var tmdb: TMDbMovie?
 
     init(
@@ -19,8 +75,11 @@ struct Movie: Identifiable, Hashable {
         sourcePath: String,
         tmdbID: Int? = nil,
         imdbID: String? = nil,
+        traktID: Int? = nil,
+        traktSlug: String? = nil,
         fallbackPosterURL: URL? = nil,
         fallbackBackdropURL: URL? = nil,
+        traktInfo: TraktMovieInfo? = nil,
         tmdb: TMDbMovie? = nil
     ) {
         self.title = title
@@ -29,8 +88,11 @@ struct Movie: Identifiable, Hashable {
         self.sourcePath = sourcePath
         self.tmdbID = tmdbID
         self.imdbID = imdbID
+        self.traktID = traktID
+        self.traktSlug = traktSlug
         self.fallbackPosterURL = fallbackPosterURL
         self.fallbackBackdropURL = fallbackBackdropURL
+        self.traktInfo = traktInfo
         self.tmdb = tmdb
     }
 
@@ -59,6 +121,43 @@ struct Movie: Identifiable, Hashable {
         guard let candidate, candidate.hasPrefix("tt") else { return nil }
         return candidate
     }
+
+    var displayRating: String? { tmdb?.formattedRating ?? traktInfo?.formattedRating }
+    var displayVoteCount: Int {
+        if let tmdb, tmdb.voteCount > 0 { return tmdb.voteCount }
+        return traktInfo?.voteCount ?? 0
+    }
+    var displayCertification: String? { tmdb?.certification ?? traktInfo?.certification }
+    var displayRuntime: String? { tmdb?.formattedRuntime ?? traktInfo?.formattedRuntime }
+    var displayGenres: [String] {
+        if let genres = tmdb?.genres, !genres.isEmpty { return genres }
+        return traktInfo?.genres ?? []
+    }
+    var displayReleaseDate: String? { tmdb?.formattedReleaseDate ?? traktInfo?.formattedReleaseDate }
+    var displayTagline: String? {
+        if let tagline = tmdb?.tagline, !tagline.isEmpty { return tagline }
+        if let tagline = traktInfo?.tagline, !tagline.isEmpty { return tagline }
+        return nil
+    }
+    var traktWebURL: URL? {
+        if let traktSlug, !traktSlug.isEmpty,
+           let encoded = traktSlug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
+            return URL(string: "https://trakt.tv/movies/\(encoded)")
+        }
+        if let imdb = effectiveIMDbID,
+           let encoded = imdb.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
+            return URL(string: "https://trakt.tv/search/imdb/\(encoded)")
+        }
+        if let tmdbID = effectiveTMDbID {
+            return URL(string: "https://trakt.tv/search/tmdb/\(tmdbID)?id_type=movie")
+        }
+        return nil
+    }
+
+    func playbackPath(for addon: Addon) -> String {
+        if sourcePath.hasPrefix("plugin://") { return sourcePath }
+        return addon.playbackPath(title: displayTitle, year: displayYear, tmdbID: effectiveTMDbID, imdbID: effectiveIMDbID)
+    }
 }
 
 enum Addon: String, CaseIterable, Identifiable {
@@ -77,6 +176,43 @@ enum Addon: String, CaseIterable, Identifiable {
     func searchPath(_ query: String) -> String {
         if self == .umbrella { return path([("action", "movieSearchterm"), ("name", query)]) }
         return path([("mode", "build_movie_list"), ("action", "tmdb_movies_search"), ("query", query)])
+    }
+
+    func playbackPath(title: String, year: Int?, tmdbID: Int?, imdbID: String?) -> String {
+        buildPlaybackPath(
+            baseParams: [:],
+            title: title,
+            year: year,
+            tmdb: tmdbID.map(String.init) ?? "",
+            imdb: imdbID
+        )
+    }
+
+    private func buildPlaybackPath(
+        baseParams: [String: String],
+        title: String,
+        year: Int?,
+        tmdb: String,
+        imdb: String?
+    ) -> String {
+        var params = baseParams
+        let mode = self == .umbrella ? "action" : "mode"
+        let play = self == .pov ? "play_media" : self == .umbrella ? "play" : "playback.media"
+        params[mode] = play
+        if params["title"] == nil { params["title"] = title }
+        if let year, year > 0 { params["year"] = String(year) }
+        if self == .umbrella {
+            params["select"] = "0"
+            if !tmdb.isEmpty { params["tmdb"] = tmdb }
+            if params["imdb"] == nil, let imdb, !imdb.isEmpty { params["imdb"] = imdb }
+        } else {
+            params["autoplay"] = "false"
+            params["media_type"] = "movie"
+            if self == .pov { params["mediatype"] = "movie" }
+            if !tmdb.isEmpty { params["tmdb_id"] = tmdb }
+            if params["query"] == nil { params["query"] = title }
+        }
+        return path(params.sorted { $0.key < $1.key })
     }
 
     func movie(from row: [String: Any]) -> Movie? {
@@ -104,26 +240,18 @@ enum Addon: String, CaseIterable, Identifiable {
         let fallbackBackdrop = Self.tmdbImageURL(from: art["fanart"] as? String ?? art["landscape"] as? String)
 
         // Keep add-on-specific identifiers and metadata from the actual play item.
-        if !originalPlayback { params = [:] }
-        params[mode] = play
-        if params["title"] == nil { params["title"] = title }
-        if let year, year > 0 { params["year"] = String(year) }
-        if self == .umbrella {
-            params["select"] = "0"
-            if !tmdb.isEmpty { params["tmdb"] = tmdb }
-            if params["imdb"] == nil { params["imdb"] = ids["imdb"] as? String ?? row["imdbnumber"] as? String }
-        } else {
-            params["autoplay"] = "false"
-            params["media_type"] = "movie"
-            if self == .pov { params["mediatype"] = "movie" }
-            if !tmdb.isEmpty { params["tmdb_id"] = tmdb }
-            if params["query"] == nil { params["query"] = title }
-        }
+        let sourcePath = buildPlaybackPath(
+            baseParams: originalPlayback ? params : [:],
+            title: title,
+            year: year,
+            tmdb: tmdb,
+            imdb: ids["imdb"] as? String ?? row["imdbnumber"] as? String
+        )
         return Movie(
             title: title,
             year: year,
             plot: row["plot"] as? String ?? "",
-            sourcePath: path(params.sorted { $0.key < $1.key }),
+            sourcePath: sourcePath,
             tmdbID: tmdbID,
             imdbID: imdbID,
             fallbackPosterURL: fallbackPoster,

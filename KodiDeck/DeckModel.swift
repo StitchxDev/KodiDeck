@@ -1,5 +1,26 @@
 import SwiftUI
 
+enum DeckTab: String, CaseIterable, Identifiable {
+    case search = "Search"
+    case watchlist = "Watchlist"
+    case lists = "Lists"
+
+    var id: String { rawValue }
+}
+
+struct MovieDetailTarget: Identifiable, Hashable {
+    enum Source: Hashable {
+        case search
+        case watchlist
+        case list(String)
+    }
+
+    let movie: Movie
+    let source: Source
+
+    var id: String { "\(source)-\(movie.id)" }
+}
+
 @MainActor
 final class DeckModel: ObservableObject {
     @Published private(set) var client: KodiClient?
@@ -13,16 +34,43 @@ final class DeckModel: ObservableObject {
     @Published private(set) var hasTMDbKey = false
     @Published private(set) var enrichingTMDb = false
     @Published private(set) var enrichingIDs = Set<String>()
+
+    @Published private(set) var hasTraktAuth = false
+    @Published private(set) var traktNeedsReauth = false
+    @Published private(set) var traktUsername: String?
+    @Published private(set) var traktIsVIP = false
+    @Published private(set) var loadingTrakt = false
+    @Published private(set) var loadingTraktListIDs = Set<String>()
+    @Published private(set) var watchlistMovies: [Movie] = []
+    @Published private(set) var traktLists: [TraktCustomList] = []
+    @Published private(set) var traktListMovies: [String: [Movie]] = [:]
+    @Published private(set) var watchlistIndex = TraktMovieIndex()
+    @Published private(set) var traktListIndexes: [String: TraktMovieIndex] = [:]
+    @Published private(set) var mutatingWatchlistIDs = Set<String>()
+    @Published private(set) var mutatingListOperations = Set<String>()
+
+    @Published var activeTab: DeckTab = .search {
+        didSet {
+            guard activeTab != oldValue else { return }
+            enrichActiveCollection()
+        }
+    }
+    @Published var selectedTraktListID: String?
     @Published var notice = ""
     @Published var tmdbError = ""
+    @Published var traktError = ""
     @Published var connectionError = ""
     @Published var showConnection = false
     @Published var showTMDbSettings = false
-    @Published var selectedMovieID: String?
+    @Published var showTraktSettings = false
+    @Published var showNewTraktList = false
+    @Published var pendingListMovie: Movie?
+    @Published var detailTarget: MovieDetailTarget?
+
     @Published var addon: Addon = .pov {
         didSet {
             guard addon != oldValue else { return }
-            clearSearch()
+            clearSearch(clearNotice: activeTab == .search)
             UserDefaults.standard.set(addon.rawValue, forKey: "addon")
         }
     }
@@ -31,17 +79,39 @@ final class DeckModel: ObservableObject {
     var address: String { UserDefaults.standard.string(forKey: "address") ?? "" }
     var username: String { UserDefaults.standard.string(forKey: "username") ?? "kodi" }
     var ready: Bool { client != nil && installed.contains(addon.id) }
+
+    var selectedTraktList: TraktCustomList? {
+        guard let selectedTraktListID else { return traktLists.first }
+        return traktLists.first { $0.id == selectedTraktListID } ?? traktLists.first
+    }
+
+    var activeTraktListMovies: [Movie] {
+        guard let list = selectedTraktList else { return [] }
+        return traktListMovies[list.id] ?? []
+    }
+
     var selectedMovie: Movie? {
-        guard let selectedMovieID else { return nil }
-        return results.first { $0.id == selectedMovieID }
+        guard let detailTarget else { return nil }
+        switch detailTarget.source {
+        case .search:
+            return results.first { $0.id == detailTarget.movie.id } ?? detailTarget.movie
+        case .watchlist:
+            return watchlistMovies.first { $0.id == detailTarget.movie.id } ?? detailTarget.movie
+        case .list(let listID):
+            return traktListMovies[listID]?.first { $0.id == detailTarget.movie.id } ?? detailTarget.movie
+        }
     }
 
     private var searchTask: Task<Void, Never>?
     private var enrichTask: Task<Void, Never>?
     private var remoteTail: Task<Void, Never>?
+    private var traktRefreshTask: Task<Void, Never>?
     private var tmdbClient: TMDbClient?
+    private var traktClient: TraktClient?
     @Published private(set) var generation = UUID()
+    private var traktGeneration = UUID()
     private var revision = UUID()
+    private var enrichRevision = UUID()
     private var restored = false
 
     init() {
@@ -52,6 +122,7 @@ final class DeckModel: ObservableObject {
         guard !restored else { return }
         restored = true
         loadSavedTMDbCredential()
+        loadSavedTraktSession()
         guard !address.isEmpty, let endpoint = try? KodiAddress(address).url else { return }
         let password = PasswordStore.read(endpoint, username)
         await connect(address: address, user: username, password: password, save: false)
@@ -86,21 +157,429 @@ final class DeckModel: ObservableObject {
         hasTMDbKey = true
         tmdbError = ""
         showTMDbSettings = false
-        enrichCurrentResults()
+        enrichActiveCollection()
     }
 
     func clearTMDbCredential() {
         PasswordStore.saveTMDbKey("")
         enrichTask?.cancel()
+        enrichRevision = UUID()
         tmdbClient = nil
         hasTMDbKey = false
         tmdbError = ""
         enrichingTMDb = false
         enrichingIDs.removeAll()
-        for index in results.indices {
-            results[index].tmdb = nil
+        for index in results.indices { results[index].tmdb = nil }
+        for index in watchlistMovies.indices { watchlistMovies[index].tmdb = nil }
+        for listID in traktListMovies.keys {
+            guard var items = traktListMovies[listID] else { continue }
+            for index in items.indices { items[index].tmdb = nil }
+            traktListMovies[listID] = items
         }
     }
+
+    // MARK: - Trakt Session & Sync
+
+    private func loadSavedTraktSession() {
+        guard let credentials = PasswordStore.readTraktCredentials(),
+              let session = PasswordStore.readTraktSession() else {
+            traktClient = nil
+            hasTraktAuth = false
+            return
+        }
+        configureTraktClient(credentials: credentials, session: session)
+        refreshTraktData()
+    }
+
+    private func configureTraktClient(credentials: TraktAppCredentials, session: TraktSession) {
+        traktClient = TraktClient(
+            credentials: credentials,
+            session: session,
+            onSessionUpdated: { updated in
+                await MainActor.run {
+                    PasswordStore.saveTraktSession(updated)
+                    self.traktUsername = updated.username
+                    self.traktIsVIP = updated.isVIP
+                }
+            }
+        )
+        hasTraktAuth = true
+        traktNeedsReauth = false
+        traktUsername = session.username
+        traktIsVIP = session.isVIP
+        traktError = ""
+    }
+
+    func completeTraktSignIn(credentials: TraktAppCredentials, session: TraktSession) async {
+        PasswordStore.saveTraktCredentials(credentials)
+        PasswordStore.saveTraktSession(session)
+        traktGeneration = UUID()
+        configureTraktClient(credentials: credentials, session: session)
+        await performTraktRefresh()
+        showTraktSettings = false
+    }
+
+    func signOutTrakt(clearCredentials: Bool = false) async {
+        traktRefreshTask?.cancel()
+        traktGeneration = UUID()
+        let activeClient = traktClient
+        let credentials = PasswordStore.readTraktCredentials()
+        let currentSession = await activeClient?.currentSession() ?? PasswordStore.readTraktSession()
+
+        PasswordStore.saveTraktSession(nil)
+        if clearCredentials {
+            PasswordStore.saveTraktCredentials(nil)
+        }
+        traktClient = nil
+        hasTraktAuth = false
+        traktNeedsReauth = false
+        traktUsername = nil
+        traktIsVIP = false
+        loadingTrakt = false
+        loadingTraktListIDs.removeAll()
+        watchlistMovies = []
+        traktLists = []
+        traktListMovies = [:]
+        watchlistIndex = TraktMovieIndex()
+        traktListIndexes = [:]
+        mutatingWatchlistIDs.removeAll()
+        mutatingListOperations.removeAll()
+        selectedTraktListID = nil
+        traktError = ""
+        if let target = detailTarget, target.source != .search {
+            detailTarget = nil
+        }
+
+        if let credentials, let token = currentSession?.accessToken {
+            Task {
+                await TraktAuthService(credentials: credentials).revoke(accessToken: token)
+            }
+        }
+    }
+
+    func refreshTraktData() {
+        traktRefreshTask?.cancel()
+        traktRefreshTask = Task {
+            await performTraktRefresh()
+        }
+    }
+
+    private func performTraktRefresh() async {
+        guard let traktClient else { return }
+        let currentGen = traktGeneration
+        loadingTrakt = true
+        traktError = ""
+        defer { if traktGeneration == currentGen { loadingTrakt = false } }
+
+        do {
+            async let profileTask = traktClient.fetchProfile()
+            async let watchlistTask = traktClient.fetchWatchlistMovies()
+            async let listsTask = traktClient.fetchLists()
+
+            let (user, watchlist, lists) = try await (profileTask, watchlistTask, listsTask)
+            guard !Task.isCancelled, traktGeneration == currentGen else { return }
+
+            traktUsername = user.username
+            traktIsVIP = user.isVIP
+            watchlistMovies = watchlist
+            watchlistIndex = TraktMovieIndex(movies: watchlist)
+            traktLists = lists
+
+            let validIDs = Set(lists.map(\.id))
+            if let currentSelected = selectedTraktListID, validIDs.contains(currentSelected) {
+                selectedTraktListID = currentSelected
+            } else {
+                selectedTraktListID = lists.first?.id
+            }
+
+            for staleID in Array(traktListMovies.keys) where !validIDs.contains(staleID) {
+                traktListMovies.removeValue(forKey: staleID)
+                traktListIndexes.removeValue(forKey: staleID)
+            }
+
+            await loadCustomListItems(lists: Array(lists.prefix(20)), client: traktClient, gen: currentGen)
+            guard !Task.isCancelled, traktGeneration == currentGen else { return }
+
+            if activeTab != .search {
+                enrichActiveCollection()
+            }
+        } catch let authError as TraktAuthError {
+            guard traktGeneration == currentGen else { return }
+            handleTraktAuthFailure(authError.message)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard traktGeneration == currentGen else { return }
+            traktError = Self.describeTraktError(error)
+        }
+    }
+
+    private func loadCustomListItems(lists: [TraktCustomList], client: TraktClient, gen: UUID) async {
+        guard !lists.isEmpty else { return }
+        let ids = lists.map(\.id)
+        loadingTraktListIDs.formUnion(ids)
+        defer {
+            if traktGeneration == gen {
+                loadingTraktListIDs.subtract(ids)
+            }
+        }
+
+        await withTaskGroup(of: (String, Result<[Movie], Error>).self) { group in
+            var iterator = lists.makeIterator()
+            let maxConcurrent = 3
+
+            func enqueueNext() {
+                guard !Task.isCancelled, let list = iterator.next() else { return }
+                let listID = list.id
+                group.addTask {
+                    do {
+                        let movies = try await client.fetchListMovies(listID: listID)
+                        return (listID, .success(movies))
+                    } catch {
+                        return (listID, .failure(error))
+                    }
+                }
+            }
+
+            for _ in 0..<maxConcurrent { enqueueNext() }
+
+            while let (listID, result) = await group.next() {
+                guard !Task.isCancelled, traktGeneration == gen else {
+                    group.cancelAll()
+                    return
+                }
+                loadingTraktListIDs.remove(listID)
+                switch result {
+                case .success(let movies):
+                    traktListMovies[listID] = movies
+                    traktListIndexes[listID] = TraktMovieIndex(movies: movies)
+                case .failure(let error):
+                    if let authError = error as? TraktAuthError {
+                        group.cancelAll()
+                        handleTraktAuthFailure(authError.message)
+                        return
+                    }
+                    if traktError.isEmpty {
+                        traktError = Self.describeTraktError(error)
+                    }
+                }
+                enqueueNext()
+            }
+        }
+    }
+
+    func selectTraktList(_ listID: String) {
+        selectedTraktListID = listID
+        if traktListMovies[listID] == nil, let traktClient {
+            let currentGen = traktGeneration
+            loadingTraktListIDs.insert(listID)
+            Task {
+                defer {
+                    if traktGeneration == currentGen {
+                        loadingTraktListIDs.remove(listID)
+                    }
+                }
+                do {
+                    let movies = try await traktClient.fetchListMovies(listID: listID)
+                    guard traktGeneration == currentGen else { return }
+                    traktListMovies[listID] = movies
+                    traktListIndexes[listID] = TraktMovieIndex(movies: movies)
+                    if activeTab == .lists, selectedTraktListID == listID {
+                        enrichActiveCollection()
+                    }
+                } catch let authError as TraktAuthError {
+                    guard traktGeneration == currentGen else { return }
+                    handleTraktAuthFailure(authError.message)
+                } catch {
+                    guard traktGeneration == currentGen else { return }
+                    traktError = Self.describeTraktError(error)
+                }
+            }
+        } else if activeTab == .lists {
+            enrichActiveCollection()
+        }
+    }
+
+    func isInWatchlist(_ movie: Movie) -> Bool {
+        watchlistIndex.contains(movie)
+    }
+
+    func isInList(_ listID: String, movie: Movie) -> Bool {
+        traktListIndexes[listID]?.contains(movie) ?? false
+    }
+
+    func listCount(for movie: Movie) -> Int {
+        traktLists.reduce(0) { count, list in
+            count + ((traktListIndexes[list.id]?.contains(movie) ?? false) ? 1 : 0)
+        }
+    }
+
+    func isMutatingWatchlist(_ movie: Movie) -> Bool {
+        mutatingWatchlistIDs.contains(movie.id)
+    }
+
+    func isMutatingList(_ listID: String, movie: Movie) -> Bool {
+        mutatingListOperations.contains("\(listID)|\(movie.id)")
+    }
+
+    func beginCreateList(for movie: Movie? = nil) {
+        guard hasTraktAuth else {
+            showTraktSettings = true
+            return
+        }
+        pendingListMovie = movie
+        showNewTraktList = true
+    }
+
+    func toggleWatchlist(_ movie: Movie) {
+        guard hasTraktAuth, let traktClient else {
+            showTraktSettings = true
+            return
+        }
+        let movieID = movie.id
+        guard !mutatingWatchlistIDs.contains(movieID) else { return }
+
+        let removing = isInWatchlist(movie)
+        let currentGen = traktGeneration
+        mutatingWatchlistIDs.insert(movieID)
+        traktError = ""
+
+        Task {
+            defer {
+                if traktGeneration == currentGen {
+                    mutatingWatchlistIDs.remove(movieID)
+                }
+            }
+            do {
+                let outcome = removing
+                    ? try await traktClient.removeFromWatchlist(movie: movie)
+                    : try await traktClient.addToWatchlist(movie: movie)
+                guard traktGeneration == currentGen else { return }
+
+                if removing {
+                    watchlistMovies.removeAll { TraktMovieIndex.matches($0, movie) || $0.id == movie.id }
+                    watchlistIndex = TraktMovieIndex(movies: watchlistMovies)
+                    notice = "Removed “\(movie.displayTitle)” from your Trakt watchlist."
+                } else {
+                    if !watchlistMovies.contains(where: { TraktMovieIndex.matches($0, movie) || $0.id == movie.id }) {
+                        watchlistMovies.insert(movie, at: 0)
+                    }
+                    watchlistIndex = TraktMovieIndex(movies: watchlistMovies)
+                    notice = outcome == .alreadyPresent
+                        ? "“\(movie.displayTitle)” is already on your Trakt watchlist."
+                        : "Added “\(movie.displayTitle)” to your Trakt watchlist."
+                }
+            } catch let authError as TraktAuthError {
+                guard traktGeneration == currentGen else { return }
+                handleTraktAuthFailure(authError.message)
+            } catch {
+                guard traktGeneration == currentGen else { return }
+                traktError = Self.describeTraktError(error)
+            }
+        }
+    }
+
+    func toggleMovie(_ movie: Movie, in list: TraktCustomList) {
+        guard hasTraktAuth, let traktClient else {
+            showTraktSettings = true
+            return
+        }
+        let key = "\(list.id)|\(movie.id)"
+        guard !mutatingListOperations.contains(key) else { return }
+
+        let removing = isInList(list.id, movie: movie)
+        let currentGen = traktGeneration
+        mutatingListOperations.insert(key)
+        traktError = ""
+
+        Task {
+            defer {
+                if traktGeneration == currentGen {
+                    mutatingListOperations.remove(key)
+                }
+            }
+            do {
+                let outcome = removing
+                    ? try await traktClient.removeFromList(listID: list.id, movie: movie)
+                    : try await traktClient.addToList(listID: list.id, movie: movie)
+                guard traktGeneration == currentGen else { return }
+
+                applyListMutation(listID: list.id, listName: list.name, movie: movie, removing: removing, outcome: outcome)
+            } catch let authError as TraktAuthError {
+                guard traktGeneration == currentGen else { return }
+                handleTraktAuthFailure(authError.message)
+            } catch {
+                guard traktGeneration == currentGen else { return }
+                traktError = Self.describeTraktError(error)
+            }
+        }
+    }
+
+    func createTraktList(name: String, description: String, privacy: TraktListPrivacy) async throws {
+        guard let traktClient else {
+            throw DeckError("Connect your Trakt account first.")
+        }
+        let currentGen = traktGeneration
+        let created = try await traktClient.createList(name: name, description: description, privacy: privacy)
+        guard traktGeneration == currentGen else { return }
+
+        traktLists.insert(created, at: 0)
+        traktListMovies[created.id] = []
+        traktListIndexes[created.id] = TraktMovieIndex()
+        selectedTraktListID = created.id
+
+        if let movie = pendingListMovie {
+            pendingListMovie = nil
+            let outcome = try await traktClient.addToList(listID: created.id, movie: movie)
+            guard traktGeneration == currentGen else { return }
+            applyListMutation(listID: created.id, listName: created.name, movie: movie, removing: false, outcome: outcome)
+            notice = "Created “\(created.name)” and added “\(movie.displayTitle)”."
+        } else {
+            notice = "Created Trakt list “\(created.name)”."
+        }
+        showNewTraktList = false
+    }
+
+    private func applyListMutation(
+        listID: String,
+        listName: String,
+        movie: Movie,
+        removing: Bool,
+        outcome: TraktMutationOutcome
+    ) {
+        var existing = traktListMovies[listID] ?? []
+        if removing {
+            existing.removeAll { TraktMovieIndex.matches($0, movie) || $0.id == movie.id }
+            traktListMovies[listID] = existing
+            traktListIndexes[listID] = TraktMovieIndex(movies: existing)
+            if outcome == .removed, let idx = traktLists.firstIndex(where: { $0.id == listID }) {
+                traktLists[idx].itemCount = max(traktLists[idx].itemCount - 1, 0)
+            }
+            notice = "Removed “\(movie.displayTitle)” from \(listName)."
+        } else {
+            if !existing.contains(where: { TraktMovieIndex.matches($0, movie) || $0.id == movie.id }) {
+                existing.insert(movie, at: 0)
+            }
+            traktListMovies[listID] = existing
+            traktListIndexes[listID] = TraktMovieIndex(movies: existing)
+            if outcome == .added, let idx = traktLists.firstIndex(where: { $0.id == listID }) {
+                traktLists[idx].itemCount += 1
+            }
+            notice = outcome == .alreadyPresent
+                ? "“\(movie.displayTitle)” is already in \(listName)."
+                : "Added “\(movie.displayTitle)” to \(listName)."
+        }
+    }
+
+    private func handleTraktAuthFailure(_ message: String) {
+        PasswordStore.saveTraktSession(nil)
+        traktClient = nil
+        hasTraktAuth = false
+        traktNeedsReauth = true
+        traktError = message
+    }
+
+    // MARK: - Kodi Connection & Search
 
     func connect(address: String, user: String, password: String, save: Bool = true) async {
         guard !connecting else { return }
@@ -140,17 +619,30 @@ final class DeckModel: ObservableObject {
         return error.localizedDescription
     }
 
-    private func clearSearch() {
+    private static func describeTraktError(_ error: Error) -> String {
+        if let network = error as? URLError {
+            return "Could not reach Trakt (\(network.localizedDescription)). Check your internet connection."
+        }
+        return error.localizedDescription
+    }
+
+    private func clearSearch(clearNotice: Bool = true) {
         searchTask?.cancel()
-        enrichTask?.cancel()
+        if activeTab == .search {
+            enrichTask?.cancel()
+            enrichingTMDb = false
+            enrichingIDs.removeAll()
+        }
         revision = UUID()
         searching = false
-        enrichingTMDb = false
-        enrichingIDs.removeAll()
         searched = false
         results = []
-        selectedMovieID = nil
-        notice = ""
+        if detailTarget?.source == .search {
+            detailTarget = nil
+        }
+        if clearNotice {
+            notice = ""
+        }
         tmdbError = ""
     }
 
@@ -167,7 +659,9 @@ final class DeckModel: ObservableObject {
                 guard revision == version else { return }
                 results = found
                 searched = true
-                startEnrichment(version: version)
+                if activeTab == .search {
+                    startEnrichment(for: found)
+                }
             } catch {
                 guard revision == version else { return }
                 notice = Self.describe(error)
@@ -175,20 +669,28 @@ final class DeckModel: ObservableObject {
         }
     }
 
-    func enrichCurrentResults() {
-        guard !results.isEmpty else { return }
-        startEnrichment(version: revision)
+    func enrichActiveCollection() {
+        switch activeTab {
+        case .search:
+            startEnrichment(for: results)
+        case .watchlist:
+            startEnrichment(for: watchlistMovies)
+        case .lists:
+            startEnrichment(for: activeTraktListMovies)
+        }
     }
 
-    private func startEnrichment(version: UUID) {
+    private func startEnrichment(for movies: [Movie]) {
         enrichTask?.cancel()
+        let currentEnrich = UUID()
+        enrichRevision = currentEnrich
         tmdbError = ""
         guard let tmdbClient else {
             enrichingTMDb = false
             enrichingIDs.removeAll()
             return
         }
-        let pending = results.filter { $0.tmdb == nil }
+        let pending = movies.filter { $0.tmdb == nil }
         guard !pending.isEmpty else {
             enrichingTMDb = false
             enrichingIDs.removeAll()
@@ -200,7 +702,7 @@ final class DeckModel: ObservableObject {
 
         enrichTask = Task {
             defer {
-                if revision == version {
+                if enrichRevision == currentEnrich {
                     enrichingTMDb = false
                     enrichingIDs.removeAll()
                 }
@@ -235,15 +737,15 @@ final class DeckModel: ObservableObject {
                 for _ in 0..<maxConcurrent { enqueueNext() }
 
                 while let outcome = await group.next() {
-                    guard !Task.isCancelled, revision == version else {
+                    guard !Task.isCancelled, enrichRevision == currentEnrich else {
                         group.cancelAll()
                         return
                     }
                     switch outcome {
                     case .loaded(let movieID, let details):
                         enrichingIDs.remove(movieID)
-                        if let details, let idx = results.firstIndex(where: { $0.id == movieID }) {
-                            results[idx].tmdb = details
+                        if let details {
+                            applyTMDbDetails(details, movieID: movieID)
                         }
                         enqueueNext()
                     case .authFailure(let message):
@@ -261,6 +763,21 @@ final class DeckModel: ObservableObject {
         }
     }
 
+    private func applyTMDbDetails(_ details: TMDbMovie, movieID: String) {
+        if let idx = results.firstIndex(where: { $0.id == movieID }) {
+            results[idx].tmdb = details
+        }
+        if let idx = watchlistMovies.firstIndex(where: { $0.id == movieID }) {
+            watchlistMovies[idx].tmdb = details
+        }
+        for listID in traktListMovies.keys {
+            if var items = traktListMovies[listID], let idx = items.firstIndex(where: { $0.id == movieID }) {
+                items[idx].tmdb = details
+                traktListMovies[listID] = items
+            }
+        }
+    }
+
     func sources(_ movie: Movie) {
         guard let client, !launching, ready else { return }
         let current = generation, version = revision, provider = addon
@@ -268,9 +785,13 @@ final class DeckModel: ObservableObject {
         Task {
             defer { if generation == current { launching = false } }
             do {
-                try await client.requestSources(movie)
-                if revision == version { notice = "Requested sources for \(movie.displayTitle) in \(provider.rawValue). Use the remote to choose on the TV." }
-            } catch { if revision == version { notice = Self.describe(error) } }
+                try await client.requestSources(movie, in: provider)
+                if generation == current && (activeTab != .search || revision == version) {
+                    notice = "Requested sources for \(movie.displayTitle) in \(provider.rawValue). Use the remote to choose on the TV."
+                }
+            } catch {
+                if generation == current { notice = Self.describe(error) }
+            }
         }
     }
 

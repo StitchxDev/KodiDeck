@@ -53,41 +53,9 @@ struct TMDbMovie: Hashable, Sendable {
         return URL(string: "https://www.imdb.com/title/\(imdbID)/")
     }
 
-    var formattedRuntime: String? {
-        guard let runtimeMinutes, runtimeMinutes > 0 else { return nil }
-        let hours = runtimeMinutes / 60
-        let minutes = runtimeMinutes % 60
-        if hours > 0 && minutes > 0 { return "\(hours)h \(minutes)m" }
-        if hours > 0 { return "\(hours)h" }
-        return "\(minutes)m"
-    }
-
-    var formattedRating: String? {
-        guard voteCount > 0, let voteAverage, voteAverage > 0 else { return nil }
-        return String(format: "%.1f", voteAverage)
-    }
-
-    var formattedReleaseDate: String? {
-        guard !releaseDate.isEmpty else { return nil }
-        if let date = Self.inputDateFormatter.date(from: releaseDate) {
-            return Self.displayDateFormatter.string(from: date)
-        }
-        return releaseDate
-    }
-
-    private static let inputDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter
-    }()
-
-    private static let displayDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
+    var formattedRuntime: String? { MediaFormatting.runtime(runtimeMinutes) }
+    var formattedRating: String? { MediaFormatting.rating(voteAverage, votes: voteCount) }
+    var formattedReleaseDate: String? { MediaFormatting.releaseDate(releaseDate) }
 
     private static func imageURL(_ path: String?, size: String) -> URL? {
         guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }

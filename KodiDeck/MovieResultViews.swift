@@ -1,15 +1,16 @@
 import SwiftUI
 
-struct MovieSelection: Identifiable, Hashable {
-    let id: String
-}
-
 struct MovieResultRow: View {
+    @ObservedObject var model: DeckModel
     let movie: Movie
-    let isEnriching: Bool
-    let launching: Bool
+    var currentList: TraktCustomList? = nil
     let onSelectSources: () -> Void
     let onInspect: () -> Void
+
+    private var isEnriching: Bool { model.enrichingIDs.contains(movie.id) }
+    private var inWatchlist: Bool { model.isInWatchlist(movie) }
+    private var listMembershipCount: Int { model.listCount(for: movie) }
+    private var mutatingWatchlist: Bool { model.isMutatingWatchlist(movie) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -47,7 +48,7 @@ struct MovieResultRow: View {
                     }
                     .buttonStyle(.plain)
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         Button(action: onInspect) {
                             Image(systemName: "info.circle")
                                 .font(.system(size: 13))
@@ -57,9 +58,33 @@ struct MovieResultRow: View {
                         .help("Movie details")
                         .accessibilityLabel("Details for \(movie.displayTitle)")
 
+                        watchlistButton
+                        listPickerMenu
+
+                        if let currentList {
+                            let mutatingCurrent = model.isMutatingList(currentList.id, movie: movie)
+                            Button {
+                                model.toggleMovie(movie, in: currentList)
+                            } label: {
+                                if mutatingCurrent {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "minus.circle")
+                                        .font(.system(size: 13))
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(Ink.muted)
+                            .disabled(mutatingCurrent)
+                            .help("Remove from \(currentList.name)")
+                            .accessibilityLabel("Remove \(movie.displayTitle) from \(currentList.name)")
+                        }
+
                         Button("Select sources", action: onSelectSources)
-                            .disabled(launching)
+                            .disabled(model.launching || !model.ready)
+                            .help(selectSourcesHelp)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
 
                 if !movie.displayPlot.isEmpty {
@@ -83,19 +108,74 @@ struct MovieResultRow: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.line))
     }
 
+    private var selectSourcesHelp: String {
+        if model.client == nil { return "Connect to Kodi to select sources on your TV" }
+        if !model.ready { return "\(model.addon.rawValue) is not enabled on this Kodi device" }
+        return "Open source picker in \(model.addon.rawValue) on Kodi"
+    }
+
+    private var watchlistButton: some View {
+        Button {
+            model.toggleWatchlist(movie)
+        } label: {
+            if mutatingWatchlist {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: 15, height: 15)
+            } else {
+                Image(systemName: inWatchlist ? "bookmark.fill" : "bookmark")
+                    .font(.system(size: 13))
+            }
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(inWatchlist ? Ink.mint : Ink.muted)
+        .disabled(mutatingWatchlist)
+        .help(watchlistHelp)
+        .accessibilityLabel(watchlistHelp)
+    }
+
+    private var watchlistHelp: String {
+        if !model.hasTraktAuth { return "Connect Trakt to add movies to your Watchlist" }
+        return inWatchlist ? "Remove \(movie.displayTitle) from Trakt Watchlist" : "Add \(movie.displayTitle) to Trakt Watchlist"
+    }
+
+    private var listPickerMenu: some View {
+        Menu {
+            TraktListMenuContent(model: model, movie: movie)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: listMembershipCount > 0 ? "text.badge.checkmark" : "text.badge.plus")
+                    .font(.system(size: 13))
+                if listMembershipCount > 0 {
+                    Text("\(listMembershipCount)")
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                }
+            }
+            .foregroundStyle(listMembershipCount > 0 ? Ink.mint : Ink.muted)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(model.hasTraktAuth ? "Add or remove from Trakt lists" : "Connect Trakt to add movies to your lists")
+        .accessibilityLabel("Trakt lists for \(movie.displayTitle)")
+    }
+
     @ViewBuilder
     private var metadataLine: some View {
-        let tmdb = movie.tmdb
-        let hasBadges = tmdb?.formattedRating != nil || tmdb?.certification != nil || tmdb?.formattedRuntime != nil || !(tmdb?.genres.isEmpty ?? true)
+        let rating = movie.displayRating
+        let cert = movie.displayCertification
+        let runtime = movie.displayRuntime
+        let genres = movie.displayGenres
+        let hasBadges = rating != nil || cert != nil || runtime != nil || !genres.isEmpty
         if hasBadges {
             HStack(spacing: 7) {
-                if let rating = tmdb?.formattedRating {
+                if let rating {
                     Label(rating, systemImage: "star.fill")
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(Ink.mint)
                         .labelStyle(CompactBadgeLabelStyle())
                 }
-                if let cert = tmdb?.certification {
+                if let cert {
                     Text(cert)
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.primary.opacity(0.85))
@@ -104,12 +184,12 @@ struct MovieResultRow: View {
                         .background(Ink.raised, in: RoundedRectangle(cornerRadius: 4))
                         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.line))
                 }
-                if let runtime = tmdb?.formattedRuntime {
+                if let runtime {
                     Text(runtime)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(Ink.muted)
                 }
-                if let genres = tmdb?.genres, !genres.isEmpty {
+                if !genres.isEmpty {
                     Text(genres.prefix(3).joined(separator: " · "))
                         .font(.caption)
                         .foregroundStyle(Ink.muted)
@@ -136,6 +216,44 @@ struct MovieResultRow: View {
     }
 }
 
+struct TraktListMenuContent: View {
+    @ObservedObject var model: DeckModel
+    let movie: Movie
+
+    var body: some View {
+        if !model.hasTraktAuth {
+            Button("Connect Trakt to add to lists…") {
+                model.showTraktSettings = true
+            }
+        } else {
+            if model.traktLists.isEmpty {
+                Text("No custom lists yet")
+            } else {
+                ForEach(model.traktLists) { list in
+                    let member = model.isInList(list.id, movie: movie)
+                    let mutating = model.isMutatingList(list.id, movie: movie)
+                    Button {
+                        model.toggleMovie(movie, in: list)
+                    } label: {
+                        if member {
+                            Label(list.name, systemImage: "checkmark")
+                        } else {
+                            Text(list.name)
+                        }
+                    }
+                    .disabled(mutating)
+                }
+            }
+            Divider()
+            Button {
+                model.beginCreateList(for: movie)
+            } label: {
+                Label("New list…", systemImage: "plus")
+            }
+        }
+    }
+}
+
 private struct CompactBadgeLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 3) {
@@ -146,11 +264,14 @@ private struct CompactBadgeLabelStyle: LabelStyle {
 }
 
 struct MovieDetailSheet: View {
+    @ObservedObject var model: DeckModel
     let movie: Movie
-    let addonName: String
-    let launching: Bool
     let onSelectSources: () -> Void
     @Environment(\.dismiss) private var dismiss
+
+    private var inWatchlist: Bool { model.isInWatchlist(movie) }
+    private var mutatingWatchlist: Bool { model.isMutatingWatchlist(movie) }
+    private var listMembershipCount: Int { model.listCount(for: movie) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -187,7 +308,7 @@ struct MovieDetailSheet: View {
                                     .foregroundStyle(Ink.muted)
                             }
 
-                            if let tagline = movie.tmdb?.tagline, !tagline.isEmpty {
+                            if let tagline = movie.displayTagline {
                                 Text("“\(tagline)”")
                                     .font(.callout.italic())
                                     .foregroundStyle(Ink.mint.opacity(0.9))
@@ -195,27 +316,73 @@ struct MovieDetailSheet: View {
 
                             detailFacts
 
-                            if let genres = movie.tmdb?.genres, !genres.isEmpty {
-                                Text(genres.joined(separator: " · "))
+                            if !movie.displayGenres.isEmpty {
+                                Text(movie.displayGenres.joined(separator: " · "))
                                     .font(.callout)
                                     .foregroundStyle(Ink.muted)
                             }
 
-                            HStack(spacing: 10) {
-                                Button("Select sources") {
-                                    onSelectSources()
-                                    dismiss()
-                                }
-                                .buttonStyle(AccentButton())
-                                .disabled(launching)
+                            VStack(alignment: .leading, spacing: 9) {
+                                HStack(spacing: 10) {
+                                    Button("Select sources") {
+                                        onSelectSources()
+                                        dismiss()
+                                    }
+                                    .buttonStyle(AccentButton())
+                                    .disabled(model.launching || !model.ready)
 
-                                if let tmdbURL = movie.tmdb?.webURL {
-                                    Link("TMDb ↗", destination: tmdbURL)
-                                        .font(.callout)
+                                    Button {
+                                        model.toggleWatchlist(movie)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            if mutatingWatchlist {
+                                                ProgressView().controlSize(.mini)
+                                            } else {
+                                                Image(systemName: inWatchlist ? "bookmark.fill" : "bookmark")
+                                            }
+                                            Text(inWatchlist ? "In Watchlist" : "Watchlist")
+                                        }
+                                        .font(.system(size: 12, weight: .medium))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 7)
+                                        .foregroundStyle(inWatchlist ? Ink.mint : .primary)
+                                        .background(inWatchlist ? Ink.mint.opacity(0.12) : Ink.raised, in: RoundedRectangle(cornerRadius: 6))
+                                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(inWatchlist ? Ink.mint.opacity(0.45) : Ink.line))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(mutatingWatchlist)
+
+                                    Menu {
+                                        TraktListMenuContent(model: model, movie: movie)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: listMembershipCount > 0 ? "text.badge.checkmark" : "text.badge.plus")
+                                            Text(listMembershipCount > 0 ? "Lists (\(listMembershipCount))" : "Add to list")
+                                        }
+                                        .font(.system(size: 12, weight: .medium))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 7)
+                                        .foregroundStyle(listMembershipCount > 0 ? Ink.mint : .primary)
+                                        .background(listMembershipCount > 0 ? Ink.mint.opacity(0.12) : Ink.raised, in: RoundedRectangle(cornerRadius: 6))
+                                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(listMembershipCount > 0 ? Ink.mint.opacity(0.45) : Ink.line))
+                                    }
+                                    .menuStyle(.borderlessButton)
+                                    .fixedSize()
                                 }
-                                if let imdbURL = movie.tmdb?.imdbURL ?? movie.effectiveIMDbID.flatMap({ URL(string: "https://www.imdb.com/title/\($0)/") }) {
-                                    Link("IMDb ↗", destination: imdbURL)
-                                        .font(.callout)
+
+                                HStack(spacing: 12) {
+                                    if let tmdbURL = movie.tmdb?.webURL {
+                                        Link("TMDb ↗", destination: tmdbURL)
+                                            .font(.callout)
+                                    }
+                                    if let imdbURL = movie.tmdb?.imdbURL ?? movie.effectiveIMDbID.flatMap({ URL(string: "https://www.imdb.com/title/\($0)/") }) {
+                                        Link("IMDb ↗", destination: imdbURL)
+                                            .font(.callout)
+                                    }
+                                    if let traktURL = movie.traktWebURL {
+                                        Link("Trakt ↗", destination: traktURL)
+                                            .font(.callout)
+                                    }
                                 }
                             }
                             .padding(.top, 4)
@@ -258,13 +425,18 @@ struct MovieDetailSheet: View {
                     Divider()
 
                     HStack {
-                        Text("Add-on: \(addonName)")
+                        Text("Add-on: \(model.addon.rawValue)")
                         if let tmdbID = movie.effectiveTMDbID {
                             Text("· TMDb #\(tmdbID)")
+                        }
+                        if let traktID = movie.traktID {
+                            Text("· Trakt #\(traktID)")
                         }
                         Spacer()
                         if movie.tmdb != nil {
                             Text("Metadata & artwork via TMDB")
+                        } else if movie.traktInfo != nil {
+                            Text("Metadata via Trakt")
                         }
                     }
                     .font(.caption)
@@ -275,7 +447,7 @@ struct MovieDetailSheet: View {
                 .padding(.top, movie.backdropURL == nil ? 8 : 0)
             }
         }
-        .frame(width: 560, height: 540)
+        .frame(width: 580, height: 560)
         .background(Ink.panel)
     }
 
@@ -302,14 +474,13 @@ struct MovieDetailSheet: View {
 
     @ViewBuilder
     private var detailFacts: some View {
-        let tmdb = movie.tmdb
         HStack(spacing: 10) {
-            if let release = tmdb?.formattedReleaseDate {
+            if let release = movie.displayReleaseDate {
                 Text(release).font(.callout.monospacedDigit()).foregroundStyle(Ink.muted)
             } else if let year = movie.displayYear {
                 Text(String(year)).font(.callout.monospacedDigit()).foregroundStyle(Ink.muted)
             }
-            if let cert = tmdb?.certification {
+            if let cert = movie.displayCertification {
                 Text(cert)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 6)
@@ -317,15 +488,15 @@ struct MovieDetailSheet: View {
                     .background(Ink.raised, in: RoundedRectangle(cornerRadius: 4))
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Ink.line))
             }
-            if let runtime = tmdb?.formattedRuntime {
+            if let runtime = movie.displayRuntime {
                 Text(runtime).font(.callout.monospacedDigit()).foregroundStyle(Ink.muted)
             }
-            if let rating = tmdb?.formattedRating {
+            if let rating = movie.displayRating {
                 HStack(spacing: 4) {
                     Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Ink.mint)
                     Text(rating).font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(Ink.mint)
-                    if let votes = tmdb?.voteCount, votes > 0 {
-                        Text("(\(votes.formatted()))")
+                    if movie.displayVoteCount > 0 {
+                        Text("(\(movie.displayVoteCount.formatted()))")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(Ink.muted)
                     }

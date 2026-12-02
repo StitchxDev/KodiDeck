@@ -45,6 +45,8 @@ jobs:
           /tmp/kodi-discovery-checks
           swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift Tests/TMDbChecks.swift -o /tmp/kodi-tmdb-checks
           /tmp/kodi-tmdb-checks
+          swiftc KodiDeck/Addons.swift KodiDeck/Connection.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift KodiDeck/TraktClient.swift Tests/TraktChecks.swift -o /tmp/kodi-trakt-checks
+          /tmp/kodi-trakt-checks
 
       - name: Build Universal Release app
         run: |
@@ -100,11 +102,18 @@ jobs:
 
           Native macOS SwiftUI remote for Kodi (Universal binary for Apple Silicon & Intel, macOS 14.0+).
 
+          ### What's New in v{version}
+          - **Trakt Watchlist & Custom Lists:** Dedicated **Watchlist** and **Lists** tabs to browse, filter, and manage your Trakt collections right inside Kodi Deck.
+          - **Add to Watchlist & Lists from Search:** Bookmark movies to your Trakt Watchlist or toggle membership across your custom Trakt lists directly from search result rows and movie detail sheets (plus create new custom lists inline).
+          - **Launch Kodi Sources from Trakt:** Click **Select sources** on any Watchlist or custom list movie to open the stream picker in POV, Umbrella, Red Light, or Fen Light on your TV, with full TMDb artwork & metadata enrichment.
+          - **Trakt OAuth PKCE Sign-In (`⇧⌘T`):** Works with modern secretless Trakt PKCE apps (Client ID + automatic `127.0.0.1:43829` loopback callback or manual URL/code fallback) as well as legacy Client Secret / Device Code apps, with automatic single-flight token refresh.
+
           ### Highlights
           - **Kodi Add-on Search & Source Picker:** Search installed **POV**, **Umbrella**, **Red Light**, and **Fen Light** add-ons over HTTP/HTTPS JSON-RPC 2.0 and launch manual source selection on your TV.
+          - **Trakt Integration:** Sync Watchlist and personal lists via Trakt API v2 (`⇧⌘T`), toggle membership from search results, create lists, and launch playback on Kodi.
           - **TMDb Cover Art & Movie Details:** Optional TMDb API v3 integration (`⇧⌘,`) fetching posters, backdrops, ratings, runtime, genres, certifications, director, and cast with concurrent loading and in-memory caching.
           - **Discovery & Remote Controls:** Bonjour (`_xbmc-jsonrpc-h._tcp`) discovery resolving LAN IPv4 addresses, D-pad & playback controls, keyboard shortcuts (`⌥⌘` arrows / Return / Delete), and **Type on TV** text input.
-          - **Local App Data Storage:** Kodi passwords and optional TMDb credentials stay in local app preferences (`UserDefaults`) with zero third-party package dependencies.
+          - **Local App Data Storage:** Kodi passwords, optional TMDb credentials, and Trakt OAuth tokens stay in local app preferences (`UserDefaults`) with zero third-party package dependencies.
 
           ### Downloads
           - **`Kodi-Deck-{version}.dmg`** — Disk image with `Kodi Deck.app` (drag into **Applications**).

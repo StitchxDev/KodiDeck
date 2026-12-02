@@ -4,7 +4,7 @@
 
 # Kodi Deck
 
-**A native macOS SwiftUI remote for Kodi** — search **POV**, **Umbrella**, **Red Light**, and **Fen Light** with TMDb artwork and drive the source picker on your TV.
+**A native macOS SwiftUI remote for Kodi** — search **POV**, **Umbrella**, **Red Light**, and **Fen Light** with TMDb artwork, manage your **Trakt** Watchlist and custom lists, and drive the source picker on your TV.
 
 <p>
   <a href="https://github.com/StitchxDev/KodiDeck/releases/latest"><img src="https://img.shields.io/github/v/release/StitchxDev/KodiDeck?style=flat-square&label=release&labelColor=131416&color=C2F58C" alt="Latest Release" /></a>
@@ -18,15 +18,16 @@
   <img src="https://img.shields.io/badge/Dependencies-Zero-24272E?style=flat-square&labelColor=131416" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/Kodi-JSON--RPC%202.0-24272E?style=flat-square&logo=kodi&logoColor=17B2E7&labelColor=131416" alt="Kodi JSON-RPC 2.0" />
   <img src="https://img.shields.io/badge/Artwork-TMDB%20API%20v3-24272E?style=flat-square&logo=themoviedatabase&logoColor=01D277&labelColor=131416" alt="TMDB API v3" />
+  <img src="https://img.shields.io/badge/Lists-Trakt%20API%20v2-24272E?style=flat-square&logo=trakt&logoColor=ED1C24&labelColor=131416" alt="Trakt API v2" />
 </p>
 
-[Features](#features) · [How It Works](#how-it-works) · [Setup](#setup) · [Add-ons](#search-and-source-selection) · [TMDb](#tmdb-artwork-and-info) · [Controls](#remote-controls) · [Build & Tests](#build-and-tests) · [Credits](#credits)
+[Features](#features) · [How It Works](#how-it-works) · [Setup](#setup) · [Add-ons](#search-and-source-selection) · [Trakt](#trakt-watchlist-and-lists) · [TMDb](#tmdb-artwork-and-info) · [Controls](#remote-controls) · [Build & Tests](#build-and-tests) · [Credits](#credits)
 
 </div>
 
 ---
 
-Kodi Deck talks directly to Kodi’s JSON-RPC server over HTTP or HTTPS from your Mac. Search for a movie across your enabled add-ons, inspect ratings, cast, and cover art, and click **Select sources** to open the stream picker on your TV—then steer playback with the on-screen D-pad or keyboard shortcuts.
+Kodi Deck talks directly to Kodi’s JSON-RPC server over HTTP or HTTPS from your Mac. Search for a movie across your enabled add-ons, inspect ratings, cast, and cover art, save picks to your **Trakt** Watchlist or custom lists, and click **Select sources** to open the stream picker on your TV—then steer playback with the on-screen D-pad or keyboard shortcuts.
 
 ## Features
 
@@ -53,12 +54,22 @@ Kodi Deck talks directly to Kodi’s JSON-RPC server over HTTP or HTTPS from you
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Full Remote &amp; Keyboard Control</strong><br />
-      Includes a D-pad, playback and volume controls, subtitle/audio toggles, <strong>Type on TV</strong> text entry, and global <kbd>⌥</kbd> <kbd>⌘</kbd> navigation shortcuts.
+      <strong>Trakt Watchlist &amp; Custom Lists</strong><br />
+      Connect Trakt via OAuth PKCE sign-in (no client secret required) to browse your Watchlist and custom lists, create new lists, toggle Watchlist or list membership right from search results, and launch sources on Kodi.
     </td>
     <td width="50%" valign="top">
       <strong>Pure Native SwiftUI</strong><br />
       Built exclusively on Apple system frameworks for macOS 14.0+ with zero Swift Package dependencies, local <code>UserDefaults</code> storage, and ad-hoc Xcode signing.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Full Remote &amp; Keyboard Control</strong><br />
+      Includes a D-pad, playback and volume controls, subtitle/audio toggles, <strong>Type on TV</strong> text entry, and global <kbd>⌥</kbd> <kbd>⌘</kbd> navigation shortcuts.
+    </td>
+    <td width="50%" valign="top">
+      <strong>TMDb Enrichment Across Views</strong><br />
+      Works seamlessly across search results, your Trakt Watchlist, and custom lists—reusing cached metadata and artwork in memory and on disk.
     </td>
   </tr>
 </table>
@@ -72,6 +83,7 @@ flowchart LR
     Kodi -->|"Directory & source picker"| Addons["POV · Umbrella · Red Light · Fen Light"]
     Kodi -.->|"XBMC.GetInfoLabels (3s poll)"| App
     App -->|"6 concurrent lookups"| TMDb["TMDb API v3 (Posters & Details)"]
+    App <-->|"OAuth PKCE · Watchlist · Lists"| Trakt["Trakt API v2"]
 ```
 
 ## Setup
@@ -141,6 +153,19 @@ Select one of your enabled Kodi video add-ons, enter a movie title, and press <k
 - **Browse on TV:** Some add-on versions use custom dialogs or block external playback routes; click **Browse on TV** to open the search directly inside Kodi (`GUI.ActivateWindow`) and pick the title on screen ([Player route definitions](https://github.com/Addonniss/tmdb_helperplayers) · [Kodi JSON-RPC API](https://kodi.wiki/view/JSON-RPC_API)).
 - **On the TV:** Polls `XBMC.GetInfoLabels` every 3 seconds (`System.CurrentWindow`, `System.CurrentControl`, `ListItem.Label`) so you can follow Kodi menus from your Mac.
 
+## Trakt watchlist and lists
+
+Connect your Trakt account to browse your Watchlist and personal lists alongside movie search:
+
+1. Create a free API application at [trakt.tv/oauth/applications](https://trakt.tv/oauth/applications) with **Sign users in with PKCE** enabled and **Redirect URI** set to `http://127.0.0.1:43829/callback`.
+2. Click **Connect Trakt** in the top bar (or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>T</kbd>) and paste your **Client ID** (PKCE apps do not issue a Client Secret; legacy apps with a Client Secret are also supported under the optional secret section).
+3. Click **Sign in with Trakt** and approve Kodi Deck in your browser—Kodi Deck captures the localhost callback automatically (or accepts a pasted redirect URL/code as fallback).
+
+Once signed in:
+- **Search actions:** Every search result row and movie detail sheet includes a **Watchlist** bookmark button and an **Add to list** menu showing your custom lists with live membership checkmarks and a **New list…** option.
+- **Watchlist & Lists tabs:** Switch between **Search**, **Watchlist**, and **Lists** to filter, inspect, remove items, create new custom lists, or launch **Select sources** directly to Kodi using your chosen add-on.
+- **Automatic token rotation:** Access and refresh tokens are stored locally in `UserDefaults` and refreshed automatically via `auth.trakt.tv`.
+
 ## TMDb artwork and info
 
 Kodi add-on directory results don’t always supply full metadata or artwork over JSON-RPC. Add an optional free TMDb credential to load posters, backdrops, ratings, certifications, runtime, genres, director, and cast:
@@ -160,7 +185,7 @@ Results are enriched up to **6 concurrent requests** at a time, cached in memory
 | **3** | Title & release year search | `/3/search/movie` | Strips trailing year hints if needed; retries without year if empty |
 
 - If a localized synopsis is empty, Kodi Deck automatically falls back to `en-US` overview text and retries HTTP `429` rate limits using `Retry-After`.
-- Clicking any poster, title, or info button opens a detail sheet with a backdrop header, full synopsis, credits, and direct **TMDb** / **IMDb** links.
+- Clicking any poster, title, or info button opens a detail sheet with a backdrop header, full synopsis, credits, **Watchlist** / **Add to list** controls, and direct **TMDb**, **IMDb**, and **Trakt** links.
 - Movie search and **Select sources** continue working normally even when no TMDb credential is configured (including unwrapping `image://` TMDb URLs supplied directly by Kodi).
 
 *This product uses the TMDB API but is not endorsed or certified by TMDB.*
@@ -187,6 +212,7 @@ The right sidebar drives Kodi’s navigation, playback, text entry, and status r
 | Run movie search / Send TV text *(in input field)* | <kbd>↩</kbd> |
 | Connection settings | <kbd>⌘</kbd> <kbd>,</kbd> |
 | TMDb settings | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>,</kbd> |
+| Trakt account | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>T</kbd> |
 
 ## Build and tests
 
@@ -197,7 +223,7 @@ The right sidebar drives Kodi’s navigation, playback, text entry, and status r
 | **Dependencies** | None (Apple system frameworks only) |
 | **Bundle ID & Signing** | `io.kodideck.remote` · Ad-hoc (`Sign to Run Locally`) |
 
-The three test suites run standalone via `swiftc` using in-memory `URLProtocol` HTTP fixtures and isolated `UserDefaults` domains—no Kodi hardware or live network required:
+The four test suites run standalone via `swiftc` using in-memory `URLProtocol` HTTP fixtures and isolated `UserDefaults` domains—no Kodi hardware or live network required:
 
 ```sh
 # JSON-RPC client, add-on route parsing, and local credential storage
@@ -208,6 +234,9 @@ swiftc KodiDeck/KodiDiscovery.swift Tests/DiscoveryChecks.swift -o /tmp/kodi-dis
 
 # TMDb auth detection, credits/certification parsing, language fallback, and cache hits
 swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift Tests/TMDbChecks.swift -o /tmp/kodi-tmdb-checks && /tmp/kodi-tmdb-checks
+
+# Trakt storage, OAuth PKCE & device flows, loopback callback, refresh, pagination, matching, and mutations
+swiftc KodiDeck/Addons.swift KodiDeck/Connection.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift KodiDeck/TraktClient.swift Tests/TraktChecks.swift -o /tmp/kodi-trakt-checks && /tmp/kodi-trakt-checks
 ```
 
 <details>
@@ -215,29 +244,33 @@ swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift
 
 ```text
 ├── KodiDeck/
-│   ├── KodiDeckApp.swift       Main window, search panel, menu commands, Ink theme
-│   ├── DeckModel.swift         App state, search lifecycle, concurrent TMDb enrichment
+│   ├── KodiDeckApp.swift       Main window, tab navigation, search panel, menu commands, Ink theme
+│   ├── DeckModel.swift         App state, search lifecycle, Trakt sync/actions, concurrent TMDb enrichment
 │   ├── Addons.swift            Add-on routes, Movie model, Kodi image:// unwrapping
 │   ├── KodiClient.swift        Kodi JSON-RPC client & URL normalization
 │   ├── KodiDiscovery.swift     Bonjour discovery & LAN IPv4 resolution
-│   ├── Connection.swift        Local credential storage (UserDefaults)
+│   ├── Connection.swift        Local credential & Trakt session storage (UserDefaults)
 │   ├── ConnectionSheet.swift   Kodi connection & device picker sheet
 │   ├── TMDbClient.swift        TMDb v3 API client, lookup cascade, actor cache
 │   ├── TMDbImage.swift         In-memory/disk artwork cache & async image view
 │   ├── TMDbSheet.swift         TMDb API key/token verification & settings sheet
-│   ├── MovieResultViews.swift  Search result rows & movie detail sheet
+│   ├── TraktClient.swift       Trakt v2 API client, OAuth PKCE/device auth, loopback listener, token refresh
+│   ├── TraktSheet.swift        Trakt PKCE/device sign-in & new custom list creation sheets
+│   ├── TraktViews.swift        Watchlist and Trakt custom lists browser views
+│   ├── MovieResultViews.swift  Search/list result rows, Trakt actions & movie detail sheet
 │   ├── RemoteView.swift        D-pad, playback controls, keyboard text input
 │   ├── AppLogo.png             In-app header logo asset
 │   └── AppIcon.icns            macOS application icon bundle
 ├── Tests/
 │   ├── RemoteChecks.swift      JSON-RPC, add-on URLs, and app-data storage tests
 │   ├── DiscoveryChecks.swift   Bonjour parsing, IPv4 resolution, stale-event tests
-│   └── TMDbChecks.swift        Auth, credits/certs parsing, language fallback, cache tests
+│   ├── TMDbChecks.swift        Auth, credits/certs parsing, language fallback, cache tests
+│   └── TraktChecks.swift       Trakt storage, OAuth PKCE/device flows, loopback, refresh, pagination & mutations
 ├── .github/workflows/
 │   └── release.yml             CI test, Universal build, DMG/PKG & GitHub Release workflow
 ├── docs/
 │   └── icon.png                App icon preview rendered in README
-├── Info.plist                  App metadata, bundle version (0.1.2), Bonjour & ATS rules
+├── Info.plist                  App metadata, bundle version (0.2.0), Bonjour & ATS rules
 ├── LICENSE                     MIT License
 └── Kodi Deck.xcodeproj         Xcode project configuration
 ```
@@ -256,4 +289,5 @@ Kodi Deck does **not** bundle any third-party add-ons; it queries add-ons alread
 | **Fen Light** (`plugin.video.fenlight`) | Originally by Tikipeter · community continuation by [FenlightAnonyMouse](https://github.com/FenlightAnonyMouse/FenlightAnonyMouse.github.io) |
 | **Player route definitions** | [Addonniss/tmdb_helperplayers](https://github.com/Addonniss/tmdb_helperplayers) |
 | **Movie metadata & artwork** | [The Movie Database (TMDB)](https://www.themoviedb.org/) *(uses the TMDB API; not endorsed or certified by TMDB)* |
+| **Watchlist & custom lists** | [Trakt](https://trakt.tv/) *(uses the Trakt API v2)* |
 | **Kodi protocol** | [Kodi JSON-RPC API](https://kodi.wiki/view/JSON-RPC_API) |
