@@ -237,7 +237,7 @@ swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift
 │   └── release.yml             CI test, Universal build, DMG/PKG & GitHub Release workflow
 ├── docs/
 │   └── icon.png                App icon preview rendered in README
-├── Info.plist                  App metadata, bundle version (0.1.1), Bonjour & ATS rules
+├── Info.plist                  App metadata, bundle version (0.1.2), Bonjour & ATS rules
 ├── LICENSE                     MIT License
 └── Kodi Deck.xcodeproj         Xcode project configuration
 ```

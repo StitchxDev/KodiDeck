@@ -18,7 +18,14 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | tr -d '\n' | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" \
+            clone --depth 1 --branch "${GITHUB_REF_NAME}" \
+            "https://github.com/${GITHUB_REPOSITORY}.git" .
 
       - name: Select Xcode 16 or newer
         run: |
@@ -82,13 +89,14 @@ jobs:
           (cd "$DIST_DIR" && shasum -a 256 "Kodi-Deck-${VERSION}.dmg" "Kodi-Deck-${VERSION}.pkg" > SHA256SUMS.txt)
 
           VERSION="$VERSION" DMG_SHA="$DMG_SHA" PKG_SHA="$PKG_SHA" python3 - <<'PY'
-          import os, pathlib
+          import os, pathlib, textwrap
 
           version = os.environ["VERSION"]
           dmg_sha = os.environ["DMG_SHA"]
           pkg_sha = os.environ["PKG_SHA"]
 
-          notes = f"""## Kodi Deck v{version}
+          notes = textwrap.dedent(f"""\
+          ## Kodi Deck v{version}
 
           Native macOS SwiftUI remote for Kodi (Universal binary for Apple Silicon & Intel, macOS 14.0+).
 
@@ -109,15 +117,15 @@ jobs:
           {dmg_sha}  Kodi-Deck-{version}.dmg
           {pkg_sha}  Kodi-Deck-{version}.pkg
           ```
-          """
-          import textwrap
-          pathlib.Path("build/release-notes.md").write_text(textwrap.dedent(notes), encoding="utf-8")
+          """)
+          pathlib.Path("build/release-notes.md").write_text(notes, encoding="utf-8")
           PY
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           DIST_DIR="build/dist"
