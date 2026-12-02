@@ -1,41 +1,43 @@
 import Foundation
-import Security
 
 enum PasswordStore {
-    private static func query(_ endpoint: URL, _ username: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "io.kodideck.remote.password",
-         kSecAttrAccount as String: endpoint.absoluteString + "\n" + username]
+    private static let passwordsKey = "kodiPasswords"
+    private static let tmdbKey = "tmdbCredential"
+
+    private static func accountKey(_ endpoint: URL, _ username: String) -> String {
+        endpoint.absoluteString + "\n" + username
     }
 
-    static func read(_ endpoint: URL, _ username: String) throws -> String {
-        var q = query(endpoint, username)
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(q as CFDictionary, &item)
-        if status == errSecItemNotFound { return "" }
-        guard status == errSecSuccess, let data = item as? Data,
-              let password = String(data: data, encoding: .utf8) else {
-            throw DeckError("The saved Kodi password could not be read from Keychain. Enter it again.")
-        }
-        return password
+    static func read(_ endpoint: URL, _ username: String, defaults: UserDefaults = .standard) -> String {
+        let passwords = defaults.dictionary(forKey: passwordsKey) as? [String: String] ?? [:]
+        return passwords[accountKey(endpoint, username)] ?? ""
     }
 
-    static func save(_ password: String, for endpoint: URL, username: String) throws {
-        let q = query(endpoint, username)
+    static func save(_ password: String, for endpoint: URL, username: String, defaults: UserDefaults = .standard) {
+        var passwords = defaults.dictionary(forKey: passwordsKey) as? [String: String] ?? [:]
+        let key = accountKey(endpoint, username)
         if password.isEmpty {
-            let status = SecItemDelete(q as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw DeckError("Could not remove the saved password from Keychain.") }
-            return
+            passwords.removeValue(forKey: key)
+        } else {
+            passwords[key] = password
         }
-        let value = [kSecValueData as String: Data(password.utf8)]
-        var status = SecItemUpdate(q as CFDictionary, value as CFDictionary)
-        if status == errSecItemNotFound {
-            var new = q.merging(value) { _, new in new }
-            new[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            status = SecItemAdd(new as CFDictionary, nil)
+        if passwords.isEmpty {
+            defaults.removeObject(forKey: passwordsKey)
+        } else {
+            defaults.set(passwords, forKey: passwordsKey)
         }
-        guard status == errSecSuccess else { throw DeckError("Could not save the Kodi password in Keychain.") }
+    }
+
+    static func readTMDbKey(defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: tmdbKey) ?? ""
+    }
+
+    static func saveTMDbKey(_ key: String, defaults: UserDefaults = .standard) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            defaults.removeObject(forKey: tmdbKey)
+        } else {
+            defaults.set(trimmed, forKey: tmdbKey)
+        }
     }
 }

@@ -96,7 +96,7 @@ struct KodiClient {
 
     func movies(in addon: Addon, query: String) async throws -> [Movie] {
         let result = try await call("Files.GetDirectory", [
-            "directory": addon.searchPath(query), "media": "video", "properties": ["title", "year", "plot", "uniqueid", "imdbnumber"]
+            "directory": addon.searchPath(query), "media": "video", "properties": ["title", "year", "plot", "uniqueid", "imdbnumber", "art"]
         ], timeout: 60)
         guard let object = result as? [String: Any] else { throw DeckError("The add-on returned an unreadable directory.") }
         let rows = object["files"] as? [[String: Any]] ?? []

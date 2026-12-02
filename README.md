@@ -6,7 +6,7 @@ Kodi Deck is a native SwiftUI macOS remote for Kodi running on a Fire TV Stick. 
 
 1. Start Kodi. In **Settings → Services → Control**, enable **Allow remote control via HTTP**. Set a username and password and note the port. You can find the Fire Stick’s LAN IP under **Settings → System information → Network** in Kodi. [Kodi control settings](https://kodi.wiki/view/Settings/Services/Control)
 2. On the Mac, open **Kodi Deck.app** and choose **Set up connection**. For automatic discovery, enable **Announce services to other systems** in Kodi under **Settings → Services → General**. With both devices on the Flint’s main network, select the advertised Kodi name from the dropdown. The app resolves its current host and HTTP port. Alternatively select **Enter an address manually…** and enter a reachable address, such as `192.168.1.50:8080`, and your Kodi HTTP credentials. Allow local network access if macOS asks. A bare host uses port 8080. An explicit URL uses its own port or the scheme default. HTTPS proxy addresses such as `https://kodi.example/private/jsonrpc` also work.
-3. Click **Connect**. The app tests the endpoint and detects the enabled add-ons. It saves the password in macOS Keychain for this endpoint and username. Use the connection button at the top right to change settings or refresh the add-on list.
+3. Click **Connect**. The app tests the endpoint and detects the enabled add-ons. It saves the password in Kodi Deck’s app data for this endpoint and username. Use the connection button at the top right to change settings or refresh the add-on list.
 
 ### Connect through a GL.iNet Flint
 
@@ -22,7 +22,9 @@ If local control fails, check that both devices can communicate on the Flint LAN
 
 ## Search and select a source
 
-Select **POV**, **Umbrella**, **Red Light**, or **Fen Light**, enter a movie title and press Return. Check the title and year, then choose **Select sources** on that row. Switching add-ons repeats the current search. The selected add-on uses its existing provider accounts and settings on the Fire Stick. The Mac needs no separate catalogue API key.
+Select **POV**, **Umbrella**, **Red Light**, or **Fen Light**, enter a movie title and press Return. Check the title and year, then choose **Select sources** on that row. Switching add-ons repeats the current search. The selected add-on uses its existing provider accounts and settings on the Fire Stick.
+
+To show cover art, ratings, runtime, genres, overview, director, and cast in the search results and detail sheet, click **Add TMDb key** (or press `⇧⌘,`) and paste a free [TMDb](https://www.themoviedb.org/settings/api) API key (v3) or API Read Access Token. Your credential is verified against TMDb and stored locally in Kodi Deck’s app data. Search and **Select sources** continue to work even if no TMDb key is configured.
 
 The source picker runs in Kodi. The **On the TV** field displays the window and focus labels Kodi exposes. The TV shows the full source list. Some add-on versions use custom dialogs, change their routes, or restrict launches from outside their own menus. **Browse on TV** opens the search inside the add-on. Highlight the movie, press **Menu**, and choose the add-on’s source-selection command when available. Direct support targets the add-on IDs in the table below.
 
@@ -45,11 +47,12 @@ Kodi must be running. These controls operate inside Kodi. Fire OS power, app lau
 
 Open **Kodi Deck.xcodeproj** in Xcode 16 or later, select **My Mac**, and run the **Kodi Deck** scheme. The deployment target is macOS 14 or later. The app uses Apple frameworks and has no third-party package dependencies.
 
-Run the in-memory JSON-RPC checks from the project directory:
+Run the in-memory JSON-RPC, discovery, and TMDb checks from the project directory:
 
 ```sh
-swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift Tests/RemoteChecks.swift -o /tmp/kodi-deck-checks
-/tmp/kodi-deck-checks
+swiftc KodiDeck/Addons.swift KodiDeck/Connection.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift Tests/RemoteChecks.swift -o /tmp/kodi-deck-checks && /tmp/kodi-deck-checks
+swiftc KodiDeck/KodiDiscovery.swift Tests/DiscoveryChecks.swift -o /tmp/kodi-discovery-checks && /tmp/kodi-discovery-checks
+swiftc KodiDeck/Addons.swift KodiDeck/KodiClient.swift KodiDeck/TMDbClient.swift Tests/TMDbChecks.swift -o /tmp/kodi-tmdb-checks && /tmp/kodi-tmdb-checks
 ```
 
 For a hardware check, connect to the Fire Stick from the remote network, search for a known title in each installed add-on, and confirm the source list appears before playback. Choose a source with **OK**, then try pause and Back.

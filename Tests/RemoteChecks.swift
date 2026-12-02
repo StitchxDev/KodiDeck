@@ -80,7 +80,9 @@ struct RemoteChecks {
                     let route = addon == .umbrella ? "action=play&tmdb=42&select=1" :
                         "mode=\(addon == .pov ? "play_media" : "playback.media")&tmdb_id=42&autoplay=true"
                     let rows: [[String: Any]] = [
-                        ["file": "plugin://\(addon.id)/?" + route + "&meta=A%2BB+%26+C", "title": title, "year": 2020],
+                        ["file": "plugin://\(addon.id)/?" + route + "&meta=A%2BB+%26+C", "title": title, "year": 2020,
+                         "uniqueid": ["imdb": "tt1234567"],
+                         "art": ["poster": "image://https%3A%2F%2Fimage.tmdb.org%2Ft%2Fp%2Fw500%2Ftest.jpg/"]],
                         ["file": "plugin://\(addon.id)/?page=2", "label": "Next page"],
                         ["file": "plugin://unrelated/?mode=play_media", "title": "Wrong add-on"]
                     ]
@@ -102,6 +104,8 @@ struct RemoteChecks {
             try expect(try await client.enabledAddons() == [addon.id], "Enabled add-on IDs")
             let results = try await client.movies(in: addon, query: title)
             try expect(results.count == 1 && results[0].title == title && results[0].year == 2020, "Result filtering")
+            try expect(results[0].tmdbID == 42 && results[0].imdbID == "tt1234567", "Preserved movie identifiers")
+            try expect(results[0].posterThumbnailURL?.absoluteString == "https://image.tmdb.org/t/p/w500/test.jpg", "Fallback poster URL extraction")
             try await client.requestSources(results[0])
             try expect(methods == ["JSONRPC.Ping", "Addons.GetAddons", "Files.GetDirectory", "Player.Open"], "Unexpected command sequence")
             print("Passed search and source selection for \(addon.rawValue)")
@@ -113,6 +117,19 @@ struct RemoteChecks {
         KodiFixture.respond = { _, _ in (200, ["error": ["code": -32602, "message": "Invalid params"]]) }
         do { try await client.ping(); throw DeckError("Expected a Kodi error") }
         catch let error as DeckError { try expect(error.message.contains("Invalid params"), "RPC error reporting") }
-        print("Passed endpoint, authentication and RPC error checks")
+
+        let suiteName = "io.kodideck.remote.checks.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        PasswordStore.save("example", for: endpoint, username: "kodi", defaults: defaults)
+        try expect(PasswordStore.read(endpoint, "kodi", defaults: defaults) == "example", "App data password save/read")
+        PasswordStore.save("", for: endpoint, username: "kodi", defaults: defaults)
+        try expect(PasswordStore.read(endpoint, "kodi", defaults: defaults).isEmpty, "App data password removal")
+        PasswordStore.saveTMDbKey("tmdb-test-key", defaults: defaults)
+        try expect(PasswordStore.readTMDbKey(defaults: defaults) == "tmdb-test-key", "App data TMDb key save/read")
+        PasswordStore.saveTMDbKey("", defaults: defaults)
+        try expect(PasswordStore.readTMDbKey(defaults: defaults).isEmpty, "App data TMDb key removal")
+
+        print("Passed endpoint, authentication, app data storage, and RPC error checks")
     }
 }

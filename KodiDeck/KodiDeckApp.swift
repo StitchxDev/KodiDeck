@@ -22,6 +22,8 @@ struct KodiDeckApp: App {
                 Divider()
                 Button("Connection…") { model.showConnection = true }
                     .keyboardShortcut(",", modifiers: .command)
+                Button("TMDb Settings…") { model.showTMDbSettings = true }
+                    .keyboardShortcut(",", modifiers: [.command, .shift])
             }
         }
     }
@@ -56,6 +58,14 @@ struct DeckView: View {
                     .background(Ink.mint, in: RoundedRectangle(cornerRadius: 9))
                 Text("Kodi Deck").font(.system(size: 18, weight: .bold))
                 Spacer()
+                Button { model.showTMDbSettings = true } label: {
+                    HStack(spacing: 7) {
+                        Circle().fill(model.hasTMDbKey ? Ink.mint : Ink.muted).frame(width: 7, height: 7)
+                        Text(model.hasTMDbKey ? "TMDb" : "Add TMDb key")
+                        Image(systemName: "key")
+                    }.font(.system(size: 12)).padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Ink.raised, in: Capsule())
+                }.buttonStyle(.plain).help("Configure TMDb API key for cover art and movie info")
                 Button { model.showConnection = true } label: {
                     HStack(spacing: 8) {
                         Circle().fill(model.client == nil ? Ink.muted : Ink.mint).frame(width: 7, height: 7)
@@ -75,7 +85,26 @@ struct DeckView: View {
         .background(Ink.base)
         .tint(Ink.mint)
         .sheet(isPresented: $model.showConnection) { ConnectionSheet(model: model) }
+        .sheet(isPresented: $model.showTMDbSettings) { TMDbSheet(model: model) }
+        .sheet(item: detailSelection) { selection in
+            if let movie = model.results.first(where: { $0.id == selection.id }) {
+                MovieDetailSheet(
+                    movie: movie,
+                    addonName: model.addon.rawValue,
+                    launching: model.launching
+                ) {
+                    model.sources(movie)
+                }
+            }
+        }
         .task(id: model.generation) { await model.observeTV() }
+    }
+
+    private var detailSelection: Binding<MovieSelection?> {
+        Binding(
+            get: { model.selectedMovieID.map(MovieSelection.init) },
+            set: { model.selectedMovieID = $0?.id }
+        )
     }
 
     private var moviePanel: some View {
@@ -125,6 +154,15 @@ struct DeckView: View {
                 Label(model.notice, systemImage: "info.circle")
                     .foregroundStyle(Ink.mint).font(.callout).textSelection(.enabled)
             }
+            if !model.tmdbError.isEmpty {
+                HStack(spacing: 10) {
+                    Label(model.tmdbError, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange).font(.callout).textSelection(.enabled)
+                    Spacer()
+                    Button("TMDb settings") { model.showTMDbSettings = true }
+                        .controlSize(.small)
+                }
+            }
             if model.client == nil {
                 empty("tv", "Connect your Fire Stick",
                       model.connectionError.isEmpty ? "Connect to Kodi to search its add-ons and control the TV." : model.connectionError) {
@@ -139,19 +177,38 @@ struct DeckView: View {
                 empty("film.stack", model.searched ? "No movies found" : "Find a movie",
                       model.searched ? "Try a different title or add-on." : "Search for a title, then open its source picker on the TV.") { EmptyView() }
             } else {
-                SmallHeading("\(model.results.count) movie results")
+                HStack {
+                    SmallHeading("\(model.results.count) movie results")
+                    Spacer()
+                    if model.enrichingTMDb {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("Loading TMDb info…").font(.caption).foregroundStyle(Ink.muted)
+                        }
+                    }
+                }
+                if !model.hasTMDbKey {
+                    HStack(spacing: 10) {
+                        Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Ink.mint)
+                        Text("Add a free TMDb key to show cover art, ratings, runtime, and cast.")
+                            .font(.callout).foregroundStyle(Ink.muted)
+                        Spacer()
+                        Button("Set up TMDb") { model.showTMDbSettings = true }.controlSize(.small)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .background(Ink.panel, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Ink.line))
+                }
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 9) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(model.results) { movie in
-                            VStack(alignment: .leading, spacing: 7) {
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(movie.title).font(.headline)
-                                    if let year = movie.year, year > 0 { Text(String(year)).font(.caption.monospacedDigit()).foregroundStyle(Ink.muted) }
-                                    Spacer()
-                                    Button("Select sources") { model.sources(movie) }.disabled(model.launching)
-                                }
-                                if !movie.plot.isEmpty { Text(movie.plot).font(.callout).foregroundStyle(Ink.muted).lineLimit(2) }
-                            }.padding(13).background(Ink.panel, in: RoundedRectangle(cornerRadius: 9))
+                            MovieResultRow(
+                                movie: movie,
+                                isEnriching: model.enrichingIDs.contains(movie.id),
+                                launching: model.launching,
+                                onSelectSources: { model.sources(movie) },
+                                onInspect: { model.selectedMovieID = movie.id }
+                            )
                         }
                     }
                 }

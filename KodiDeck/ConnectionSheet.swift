@@ -18,27 +18,31 @@ struct ConnectionSheet: View {
         _useSaved = State(initialValue: !model.address.isEmpty)
     }
 
+    private var showsSavedOption: Bool {
+        !model.address.isEmpty && !discovery.devices.contains { $0.matches(model.address) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Connect to Kodi").font(.system(size: 27, weight: .bold))
             Text("In Kodi, enable HTTP remote control under Settings → Services → Control and Announce services to other systems under Services → General.")
-                .foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Ink.muted)
             HStack {
                 Menu {
                     ForEach(discovery.devices) { device in
-                        Button(device.name) {
-                            if address != device.address { password = "" }
+                        Button(device.name + " · " + device.address) {
+                            if !sameNormalizedAddress(address, device.address) { password = "" }
                             address = device.address
                             selectedDevice = device.name
                             manual = false
                         }
                     }
                     if discovery.devices.isEmpty { Text("No Kodi devices discovered yet") }
-                    if !model.address.isEmpty {
+                    if showsSavedOption {
                         Button("Saved · " + model.address) {
+                            if !sameNormalizedAddress(address, model.address) { password = "" }
                             address = model.address
                             selectedDevice = nil
-                            password = ""
                             manual = false
                         }
                     }
@@ -69,14 +73,14 @@ struct ConnectionSheet: View {
             if savedIdentity {
                 Toggle("Use saved password", isOn: $useSaved)
             }
-            Text("The Kodi password is stored in your Mac’s Keychain.").font(.caption).foregroundStyle(Ink.muted)
+            Text("The Kodi password is stored locally in Kodi Deck’s app data.").font(.caption).foregroundStyle(Ink.muted)
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 Label("Using your Flint router", systemImage: "network").font(.headline)
                 Text("On the Flint’s main network, choose your Fire Stick above. Separate outbound WireGuard tunnels usually allow local discovery. Guest Wi-Fi or client isolation can block it.")
-                    .font(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(Ink.muted)
                 Text("From another network, connect to the Flint LAN through a private route and use a reachable LAN address. Local discovery names may only resolve at home.")
-                    .font(.callout).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(Ink.muted)
                 Link("Flint WireGuard setup ↗", destination: URL(string: "https://docs.gl-inet.com/router/en/4/tutorials/wireguard_server/")!)
             }
             if !model.connectionError.isEmpty {
@@ -88,7 +92,18 @@ struct ConnectionSheet: View {
                 Button(model.connecting ? "Connecting…" : "Connect") {
                     Task {
                         do {
-                            let secret = usesStoredPassword ? try PasswordStore.read(KodiAddress(address).url, username) : password
+                            let targetURL = try KodiAddress(address).url
+                            var secret = password
+                            if usesStoredPassword {
+                                let direct = PasswordStore.read(targetURL, username)
+                                if !direct.isEmpty {
+                                    secret = direct
+                                } else if let savedURL = try? KodiAddress(model.address).url {
+                                    secret = PasswordStore.read(savedURL, username)
+                                } else {
+                                    secret = ""
+                                }
+                            }
                             await model.connect(address: address, user: username, password: secret)
                         } catch { model.connectionError = error.localizedDescription }
                     }
@@ -97,12 +112,32 @@ struct ConnectionSheet: View {
             }
         }.padding(26).frame(width: 460).background(Ink.panel)
             .interactiveDismissDisabled(model.connecting)
-            .onAppear { discovery.refresh() }
+            .task { discovery.refresh() }
+            .onChange(of: discovery.devices) { _, devices in
+                if !manual, let match = devices.first(where: { $0.matches(address) }) {
+                    selectedDevice = match.name
+                    if address != match.address {
+                        address = match.address
+                    }
+                }
+            }
             .onDisappear { discovery.stop() }
     }
 
-    private var savedIdentity: Bool {
-        !model.address.isEmpty && model.address == address && model.username == username
+    private func sameNormalizedAddress(_ lhs: String, _ rhs: String) -> Bool {
+        if lhs.caseInsensitiveCompare(rhs) == .orderedSame { return true }
+        guard let lu = try? KodiAddress(lhs).url, let ru = try? KodiAddress(rhs).url else { return false }
+        return lu == ru
     }
+
+    private var savedIdentity: Bool {
+        guard !model.address.isEmpty, model.username == username else { return false }
+        if sameNormalizedAddress(model.address, address) { return true }
+        if let match = discovery.devices.first(where: { $0.matches(address) && $0.matches(model.address) }) {
+            return match.matches(address)
+        }
+        return false
+    }
+
     private var usesStoredPassword: Bool { savedIdentity && useSaved }
 }
