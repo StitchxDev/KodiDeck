@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/StitchxDev/KodiDeck/releases/latest"><img src="https://img.shields.io/github/v/release/StitchxDev/KodiDeck?style=flat-square&label=release&labelColor=131416&color=C2F58C" alt="Latest Release" /></a>
-  <a href="https://github.com/StitchxDev/KodiDeck/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/StitchxDev/KodiDeck/release.yml?branch=main&style=flat-square&logo=github&label=build&labelColor=131416" alt="Build Status" /></a>
+  <a href="https://github.com/StitchxDev/KodiDeck/actions/workflows/release.yml"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FStitchxDev%2FKodiDeck%2Factions%2Fworkflows%2Frelease.yml%2Fruns%3Fper_page%3D1&query=%24.workflow_runs%5B0%5D.conclusion&label=build&style=flat-square&logo=github&color=2EA043&labelColor=131416" alt="Build Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/StitchxDev/KodiDeck?style=flat-square&label=license&color=24272E&labelColor=131416" alt="MIT License" /></a>
   <a href="https://github.com/StitchxDev/KodiDeck/stargazers"><img src="https://img.shields.io/github/stars/StitchxDev/KodiDeck?style=flat-square&color=24272E&labelColor=131416" alt="GitHub Stars" /></a>
 </p>
