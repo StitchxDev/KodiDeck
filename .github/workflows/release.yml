@@ -8,13 +8,14 @@ on:
       - 'v*'
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   build-and-release:
     name: Build macOS App & Package
     runs-on: macos-15
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
