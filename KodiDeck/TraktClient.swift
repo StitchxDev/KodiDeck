@@ -74,51 +74,47 @@ enum TraktMutationOutcome: Equatable, Sendable {
     case notFound
 }
 
-struct TraktMovieIndex: Equatable, Sendable {
-    private(set) var traktIDs = Set<Int>()
-    private(set) var tmdbIDs = Set<Int>()
-    private(set) var imdbIDs = Set<String>()
-    private(set) var titleYearKeys = Set<String>()
+struct TraktMediaIndex: Equatable, Sendable {
+    private enum Identity: Hashable, Sendable {
+        case trakt(Int), tmdb(Int), imdb(String), titleYear(String)
+    }
 
-    init(movies: [Movie] = []) {
-        for movie in movies {
-            insert(movie)
+    private var identities: [MediaKind: Set<Identity>] = [:]
+
+    init(items: [Movie] = []) {
+        for item in items {
+            let kind = item.kind
+            identities[kind, default: []].formUnion(Self.ids(for: item))
+            if let key = Self.titleYearKey(title: item.displayTitle, year: item.displayYear) {
+                identities[kind, default: []].insert(.titleYear(key))
+            }
         }
     }
 
-    mutating func insert(_ movie: Movie) {
+    private static func ids(for movie: Movie) -> [Identity] {
+        var ids: [Identity] = []
         if let traktID = movie.traktID, traktID > 0 {
-            traktIDs.insert(traktID)
+            ids.append(.trakt(traktID))
         }
         if let tmdbID = movie.effectiveTMDbID, tmdbID > 0 {
-            tmdbIDs.insert(tmdbID)
+            ids.append(.tmdb(tmdbID))
         }
         if let imdbID = movie.effectiveIMDbID?.lowercased() {
-            imdbIDs.insert(imdbID)
+            ids.append(.imdb(imdbID))
         }
-        if let key = Self.titleYearKey(title: movie.displayTitle, year: movie.displayYear) {
-            titleYearKeys.insert(key)
-        }
+        return ids
     }
 
     func contains(_ movie: Movie) -> Bool {
-        if let traktID = movie.traktID, traktIDs.contains(traktID) {
-            return true
-        }
-        if let tmdbID = movie.effectiveTMDbID, tmdbIDs.contains(tmdbID) {
-            return true
-        }
-        if let imdbID = movie.effectiveIMDbID?.lowercased(), imdbIDs.contains(imdbID) {
-            return true
-        }
-        let hasAnyID = movie.traktID != nil || movie.effectiveTMDbID != nil || movie.effectiveIMDbID != nil
-        if !hasAnyID, let key = Self.titleYearKey(title: movie.displayTitle, year: movie.displayYear) {
-            return titleYearKeys.contains(key)
-        }
-        return false
+        guard let indexed = identities[movie.kind] else { return false }
+        let ids = Self.ids(for: movie)
+        if !ids.isEmpty { return !indexed.isDisjoint(with: ids) }
+        guard let key = Self.titleYearKey(title: movie.displayTitle, year: movie.displayYear) else { return false }
+        return indexed.contains(.titleYear(key))
     }
 
     static func matches(_ lhs: Movie, _ rhs: Movie) -> Bool {
+        guard lhs.kind == rhs.kind else { return false }
         if let lTrakt = lhs.traktID, let rTrakt = rhs.traktID {
             return lTrakt == rTrakt
         }
@@ -133,13 +129,17 @@ struct TraktMovieIndex: Equatable, Sendable {
             titleYearKey(title: rhs.displayTitle, year: rhs.displayYear)
     }
 
-    static func titleYearKey(title: String, year: Int?) -> String? {
+    private static func titleYearKey(title: String, year: Int?) -> String? {
         let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
             .lowercased()
         guard !normalized.isEmpty else { return nil }
         return "\(normalized)|\(year.map(String.init) ?? "")"
     }
+}
+
+private extension MediaKind {
+    var traktType: String { self == .movie ? "movie" : "show" }
 }
 
 enum TraktHTTP {
@@ -754,9 +754,9 @@ actor TraktClient {
         return user
     }
 
-    func fetchWatchlistMovies() async throws -> [Movie] {
-        let rows = try await getAllPages("/sync/watchlist/movies", query: ["extended": "full"])
-        return deduplicated(rows.compactMap { TraktParsing.parseMovieEntry($0) })
+    func fetchWatchlist() async throws -> [Movie] {
+        let rows = try await getAllPages("/sync/watchlist", query: ["extended": "full"])
+        return deduplicated(rows.compactMap(TraktParsing.parseMediaEntry))
     }
 
     func fetchLists() async throws -> [TraktCustomList] {
@@ -767,10 +767,10 @@ actor TraktClient {
         return rows.compactMap(TraktParsing.parseCustomList)
     }
 
-    func fetchListMovies(listID: String) async throws -> [Movie] {
+    func fetchListItems(listID: String) async throws -> [Movie] {
         let escaped = Self.escapePathSegment(listID)
-        let rows = try await getAllPages("/users/me/lists/\(escaped)/items/movies", query: ["extended": "full"])
-        return deduplicated(rows.compactMap { TraktParsing.parseMovieEntry($0) })
+        let rows = try await getAllPages("/users/me/lists/\(escaped)/items", query: ["extended": "full"])
+        return deduplicated(rows.compactMap(TraktParsing.parseMediaEntry))
     }
 
     func createList(name: String, description: String = "", privacy: TraktListPrivacy = .privateList) async throws -> TraktCustomList {
@@ -796,44 +796,45 @@ actor TraktClient {
     }
 
     func addToWatchlist(movie: Movie) async throws -> TraktMutationOutcome {
-        try await mutateMovies("/sync/watchlist", movie: movie, removing: false)
+        try await mutateItem("/sync/watchlist", item: movie, removing: false)
     }
 
     func removeFromWatchlist(movie: Movie) async throws -> TraktMutationOutcome {
-        try await mutateMovies("/sync/watchlist/remove", movie: movie, removing: true)
+        try await mutateItem("/sync/watchlist/remove", item: movie, removing: true)
     }
 
     func addToList(listID: String, movie: Movie) async throws -> TraktMutationOutcome {
         let escaped = Self.escapePathSegment(listID)
-        return try await mutateMovies("/users/me/lists/\(escaped)/items", movie: movie, removing: false)
+        return try await mutateItem("/users/me/lists/\(escaped)/items", item: movie, removing: false)
     }
 
     func removeFromList(listID: String, movie: Movie) async throws -> TraktMutationOutcome {
         let escaped = Self.escapePathSegment(listID)
-        return try await mutateMovies("/users/me/lists/\(escaped)/items/remove", movie: movie, removing: true)
+        return try await mutateItem("/users/me/lists/\(escaped)/items/remove", item: movie, removing: true)
     }
 
-    private func mutateMovies(_ path: String, movie: Movie, removing: Bool) async throws -> TraktMutationOutcome {
-        let payload = TraktParsing.movieRequestPayload(for: movie)
+    private func mutateItem(_ path: String, item: Movie, removing: Bool) async throws -> TraktMutationOutcome {
+        let payload = TraktParsing.requestPayload(for: item)
         guard !payload.isEmpty else {
-            throw DeckError("Missing movie details needed to match “\(movie.displayTitle)” on Trakt.")
+            throw DeckError("Missing details needed to match “\(item.displayTitle)” on Trakt.")
         }
-        let (object, _) = try await requestJSON(path, method: "POST", body: ["movies": [payload]])
+        let key = item.kind.traktType + "s"
+        let (object, _) = try await requestJSON(path, method: "POST", body: [key: [payload]])
         guard let summary = object as? [String: Any] else {
             throw DeckError("Trakt returned an unreadable update summary.")
         }
-        let notFound = (summary["not_found"] as? [String: Any])?["movies"] as? [[String: Any]] ?? []
+        let notFound = (summary["not_found"] as? [String: Any])?[key] as? [[String: Any]] ?? []
         if removing {
-            let deleted = TraktParsing.intValue((summary["deleted"] as? [String: Any])?["movies"]) ?? 0
+            let deleted = TraktParsing.intValue((summary["deleted"] as? [String: Any])?[key]) ?? 0
             if deleted > 0 { return .removed }
             return notFound.isEmpty ? .removed : .notFound
         } else {
-            let added = TraktParsing.intValue((summary["added"] as? [String: Any])?["movies"]) ?? 0
-            let existing = TraktParsing.intValue((summary["existing"] as? [String: Any])?["movies"]) ?? 0
+            let added = TraktParsing.intValue((summary["added"] as? [String: Any])?[key]) ?? 0
+            let existing = TraktParsing.intValue((summary["existing"] as? [String: Any])?[key]) ?? 0
             if added > 0 { return .added }
             if existing > 0 { return .alreadyPresent }
             if !notFound.isEmpty {
-                throw DeckError("Trakt could not match “\(movie.displayTitle)” in its movie database.")
+                throw DeckError("Trakt could not match “\(item.displayTitle)” in its \(item.kind.singular) database.")
             }
             return .added
         }
@@ -1014,9 +1015,10 @@ enum TraktParsing {
         )
     }
 
-    static func parseMovieEntry(_ entry: [String: Any]) -> Movie? {
-        if let type = nonEmptyString(entry["type"]), type != "movie" { return nil }
-        guard let movieJSON = entry["movie"] as? [String: Any],
+    static func parseMediaEntry(_ entry: [String: Any]) -> Movie? {
+        let type = nonEmptyString(entry["type"]) ?? (entry["movie"] != nil ? "movie" : "show")
+        guard let kind = MediaKind.allCases.first(where: { $0.traktType == type }),
+              let movieJSON = entry[type] as? [String: Any],
               let title = nonEmptyString(movieJSON["title"]) else { return nil }
 
         let ids = movieJSON["ids"] as? [String: Any] ?? [:]
@@ -1029,7 +1031,9 @@ enum TraktParsing {
 
         let overview = (movieJSON["overview"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let tagline = (movieJSON["tagline"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let released = (movieJSON["released"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let released = kind == .movie
+            ? nonEmptyString(movieJSON["released"]) ?? ""
+            : nonEmptyString(movieJSON["first_aired"]).map { String($0.prefix(10)) } ?? ""
         let runtime = intValue(movieJSON["runtime"]).flatMap { $0 > 0 ? $0 : nil }
         let rating = doubleValue(movieJSON["rating"])
         let votes = intValue(movieJSON["votes"]) ?? 0
@@ -1056,17 +1060,18 @@ enum TraktParsing {
         }
 
         let stableID: String
+        let prefix = "trakt://\(type)"
         if let traktID {
-            stableID = "trakt://movie/\(traktID)"
+            stableID = "\(prefix)/\(traktID)"
         } else if let tmdbID {
-            stableID = "trakt://tmdb/\(tmdbID)"
+            stableID = "\(prefix)/tmdb/\(tmdbID)"
         } else if let slug {
-            stableID = "trakt://slug/\(slug)"
+            stableID = "\(prefix)/slug/\(slug)"
         } else if let imdbID {
-            stableID = "trakt://imdb/\(imdbID)"
+            stableID = "\(prefix)/imdb/\(imdbID)"
         } else {
             let encodedTitle = title.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? title
-            stableID = "trakt://title/\(encodedTitle)/\(year ?? 0)"
+            stableID = "\(prefix)/title/\(encodedTitle)/\(year ?? 0)"
         }
 
         return Movie(
@@ -1078,11 +1083,12 @@ enum TraktParsing {
             imdbID: imdbID,
             traktID: traktID,
             traktSlug: slug,
-            traktInfo: traktInfo
+            traktInfo: traktInfo,
+            kind: kind
         )
     }
 
-    static func movieRequestPayload(for movie: Movie) -> [String: Any] {
+    static func requestPayload(for movie: Movie) -> [String: Any] {
         var ids: [String: Any] = [:]
         if let traktID = movie.traktID, traktID > 0 { ids["trakt"] = traktID }
         if let imdbID = movie.effectiveIMDbID { ids["imdb"] = imdbID }

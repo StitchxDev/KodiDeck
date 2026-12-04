@@ -106,10 +106,70 @@ struct RemoteChecks {
             try expect(results.count == 1 && results[0].title == title && results[0].year == 2020, "Result filtering")
             try expect(results[0].tmdbID == 42 && results[0].imdbID == "tt1234567", "Preserved movie identifiers")
             try expect(results[0].posterThumbnailURL?.absoluteString == "https://image.tmdb.org/t/p/w500/test.jpg", "Fallback poster URL extraction")
-            try await client.requestSources(results[0])
+            try await client.openResult(results[0], in: addon)
             try expect(methods == ["JSONRPC.Ping", "Addons.GetAddons", "Files.GetDirectory", "Player.Open"], "Unexpected command sequence")
             print("Passed search and source selection for \(addon.rawValue)")
+
+            let folderRoute: String
+            switch addon {
+            case .umbrella:
+                folderRoute = "action=seasons&tmdb=42&tvshowtitle=M%C3%A9lodie+%2B+Moon&art=A%2BB"
+            case .redLight:
+                folderRoute = "mode=build_episode_list&tmdb_id=42&season=all&search_results=true"
+            case .pov, .fenLight:
+                folderRoute = "mode=build_season_list&tmdb_id=42"
+            }
+            let showPath = "plugin://\(addon.id)/?\(folderRoute)"
+            let show: [String: Any] = [
+                "file": showPath, "filetype": "directory", "title": title, "year": 2020,
+                "uniqueid": ["imdb": "tt1234567"], "plot": "A TV series synopsis"
+            ]
+            methods.removeAll()
+            KodiFixture.respond = { _, rpc in
+                let params = rpc["params"] as! [String: Any]
+                let method = rpc["method"] as! String
+                methods.append(method)
+                switch method {
+                case "Files.GetDirectory":
+                    let url = URLComponents(string: params["directory"] as! String)!
+                    let items = url.queryItems!
+                    try expect(url.host == addon.id, "Wrong TV search add-on")
+                    try expect(items.contains(URLQueryItem(name: addon == .umbrella ? "name" : "query", value: title)), "TV search title encoding")
+                    try expect(items.contains(URLQueryItem(name: "action", value: addon == .umbrella ? "tvSearchterm" : "tmdb_tv_search")), "TV search action")
+                    if addon != .umbrella {
+                        try expect(items.contains(URLQueryItem(name: "mode", value: "build_tvshow_list")), "TV search mode")
+                    }
+                    let rows = [show, show,
+                                ["file": "plugin://\(addon.id)/?page=2", "label": "Next page"],
+                                ["file": "plugin://unrelated/?\(folderRoute)", "title": "Wrong add-on"]]
+                    return (200, ["result": ["files": rows]])
+                case "GUI.ActivateWindow":
+                    try expect(params["window"] as? String == "videos", "Open Kodi Videos window")
+                    let expectedPath = methods.count == 2 ? showPath : addon.searchPath(title, kind: .tvShow)
+                    try expect(params["parameters"] as? [String] == [expectedPath, "return"], "Open the show folder or search the selected add-on")
+                    return (200, ["result": "OK"])
+                default: throw DeckError("Unexpected TV search RPC method")
+                }
+            }
+            let shows = try await client.search(in: addon, query: title, kind: .tvShow)
+            try expect(shows.count == 1 && shows[0].kind == .tvShow && shows[0].title == title, "TV search result filtering")
+            try expect(shows[0].year == 2020 && shows[0].plot == "A TV series synopsis", "Preserve show metadata")
+            try expect(shows[0].tmdbID == 42 && shows[0].imdbID == "tt1234567", "Preserve show identifiers")
+            try await client.openResult(shows[0], in: addon)
+            let savedShow = Movie(title: title, year: 2020, plot: "", sourcePath: "trakt://show/42", kind: .tvShow)
+            try await client.openResult(savedShow, in: addon)
+            try expect(methods == ["Files.GetDirectory", "GUI.ActivateWindow", "GUI.ActivateWindow"], "TV command sequence")
+            print("Passed TV search and episode browsing for \(addon.rawValue)")
         }
+
+        let smartPlayShow = Addon.pov.movie(from: [
+            "file": "plugin://plugin.video.pov/?mode=smart_play_media&tmdb_id=42", "title": title
+        ], kind: .tvShow)
+        try expect(smartPlayShow?.sourcePath == "plugin://plugin.video.pov/?mode=build_season_list&tmdb_id=42", "Open a show with smart play enabled in the season browser")
+        let showExtras = Addon.fenLight.movie(from: [
+            "file": "plugin://plugin.video.fenlight/?mode=extras_menu_choice&media_type=tvshow&tmdb_id=42", "title": title
+        ], kind: .tvShow)
+        try expect(showExtras?.sourcePath == "plugin://plugin.video.fenlight/?mode=build_season_list&tmdb_id=42", "Open the season browser when a show has an extras route")
 
         KodiFixture.respond = { _, _ in (401, [:]) }
         do { try await client.ping(); throw DeckError("Expected an authentication error") }

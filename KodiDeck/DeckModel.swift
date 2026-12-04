@@ -41,11 +41,11 @@ final class DeckModel: ObservableObject {
     @Published private(set) var traktIsVIP = false
     @Published private(set) var loadingTrakt = false
     @Published private(set) var loadingTraktListIDs = Set<String>()
-    @Published private(set) var watchlistMovies: [Movie] = []
+    @Published private(set) var watchlistItems: [Movie] = []
     @Published private(set) var traktLists: [TraktCustomList] = []
-    @Published private(set) var traktListMovies: [String: [Movie]] = [:]
-    @Published private(set) var watchlistIndex = TraktMovieIndex()
-    @Published private(set) var traktListIndexes: [String: TraktMovieIndex] = [:]
+    @Published private(set) var traktListItems: [String: [Movie]] = [:]
+    @Published private(set) var watchlistIndex = TraktMediaIndex()
+    @Published private(set) var traktListIndexes: [String: TraktMediaIndex] = [:]
     @Published private(set) var mutatingWatchlistIDs = Set<String>()
     @Published private(set) var mutatingListOperations = Set<String>()
 
@@ -75,6 +75,16 @@ final class DeckModel: ObservableObject {
         }
     }
     @Published var query = "" { didSet { if query != oldValue { clearSearch() } } }
+    @Published var searchKind: MediaKind = .movie {
+        didSet {
+            guard searchKind != oldValue else { return }
+            if ready, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                search()
+            } else {
+                clearSearch()
+            }
+        }
+    }
 
     var address: String { UserDefaults.standard.string(forKey: "address") ?? "" }
     var username: String { UserDefaults.standard.string(forKey: "username") ?? "kodi" }
@@ -85,9 +95,9 @@ final class DeckModel: ObservableObject {
         return traktLists.first { $0.id == selectedTraktListID } ?? traktLists.first
     }
 
-    var activeTraktListMovies: [Movie] {
+    var activeTraktListItems: [Movie] {
         guard let list = selectedTraktList else { return [] }
-        return traktListMovies[list.id] ?? []
+        return traktListItems[list.id] ?? []
     }
 
     var selectedMovie: Movie? {
@@ -96,9 +106,9 @@ final class DeckModel: ObservableObject {
         case .search:
             return results.first { $0.id == detailTarget.movie.id } ?? detailTarget.movie
         case .watchlist:
-            return watchlistMovies.first { $0.id == detailTarget.movie.id } ?? detailTarget.movie
+            return watchlistItems.first { $0.id == detailTarget.movie.id } ?? detailTarget.movie
         case .list(let listID):
-            return traktListMovies[listID]?.first { $0.id == detailTarget.movie.id } ?? detailTarget.movie
+            return traktListItems[listID]?.first { $0.id == detailTarget.movie.id } ?? detailTarget.movie
         }
     }
 
@@ -170,11 +180,11 @@ final class DeckModel: ObservableObject {
         enrichingTMDb = false
         enrichingIDs.removeAll()
         for index in results.indices { results[index].tmdb = nil }
-        for index in watchlistMovies.indices { watchlistMovies[index].tmdb = nil }
-        for listID in traktListMovies.keys {
-            guard var items = traktListMovies[listID] else { continue }
+        for index in watchlistItems.indices { watchlistItems[index].tmdb = nil }
+        for listID in traktListItems.keys {
+            guard var items = traktListItems[listID] else { continue }
             for index in items.indices { items[index].tmdb = nil }
-            traktListMovies[listID] = items
+            traktListItems[listID] = items
         }
     }
 
@@ -237,10 +247,10 @@ final class DeckModel: ObservableObject {
         traktIsVIP = false
         loadingTrakt = false
         loadingTraktListIDs.removeAll()
-        watchlistMovies = []
+        watchlistItems = []
         traktLists = []
-        traktListMovies = [:]
-        watchlistIndex = TraktMovieIndex()
+        traktListItems = [:]
+        watchlistIndex = TraktMediaIndex()
         traktListIndexes = [:]
         mutatingWatchlistIDs.removeAll()
         mutatingListOperations.removeAll()
@@ -273,7 +283,7 @@ final class DeckModel: ObservableObject {
 
         do {
             async let profileTask = traktClient.fetchProfile()
-            async let watchlistTask = traktClient.fetchWatchlistMovies()
+            async let watchlistTask = traktClient.fetchWatchlist()
             async let listsTask = traktClient.fetchLists()
 
             let (user, watchlist, lists) = try await (profileTask, watchlistTask, listsTask)
@@ -281,8 +291,8 @@ final class DeckModel: ObservableObject {
 
             traktUsername = user.username
             traktIsVIP = user.isVIP
-            watchlistMovies = watchlist
-            watchlistIndex = TraktMovieIndex(movies: watchlist)
+            watchlistItems = watchlist
+            watchlistIndex = TraktMediaIndex(items: watchlist)
             traktLists = lists
 
             let validIDs = Set(lists.map(\.id))
@@ -292,8 +302,8 @@ final class DeckModel: ObservableObject {
                 selectedTraktListID = lists.first?.id
             }
 
-            for staleID in Array(traktListMovies.keys) where !validIDs.contains(staleID) {
-                traktListMovies.removeValue(forKey: staleID)
+            for staleID in Array(traktListItems.keys) where !validIDs.contains(staleID) {
+                traktListItems.removeValue(forKey: staleID)
                 traktListIndexes.removeValue(forKey: staleID)
             }
 
@@ -333,7 +343,7 @@ final class DeckModel: ObservableObject {
                 let listID = list.id
                 group.addTask {
                     do {
-                        let movies = try await client.fetchListMovies(listID: listID)
+                        let movies = try await client.fetchListItems(listID: listID)
                         return (listID, .success(movies))
                     } catch {
                         return (listID, .failure(error))
@@ -351,8 +361,8 @@ final class DeckModel: ObservableObject {
                 loadingTraktListIDs.remove(listID)
                 switch result {
                 case .success(let movies):
-                    traktListMovies[listID] = movies
-                    traktListIndexes[listID] = TraktMovieIndex(movies: movies)
+                    traktListItems[listID] = movies
+                    traktListIndexes[listID] = TraktMediaIndex(items: movies)
                 case .failure(let error):
                     if let authError = error as? TraktAuthError {
                         group.cancelAll()
@@ -370,7 +380,7 @@ final class DeckModel: ObservableObject {
 
     func selectTraktList(_ listID: String) {
         selectedTraktListID = listID
-        if traktListMovies[listID] == nil, let traktClient {
+        if traktListItems[listID] == nil, let traktClient {
             let currentGen = traktGeneration
             loadingTraktListIDs.insert(listID)
             Task {
@@ -380,10 +390,10 @@ final class DeckModel: ObservableObject {
                     }
                 }
                 do {
-                    let movies = try await traktClient.fetchListMovies(listID: listID)
+                    let movies = try await traktClient.fetchListItems(listID: listID)
                     guard traktGeneration == currentGen else { return }
-                    traktListMovies[listID] = movies
-                    traktListIndexes[listID] = TraktMovieIndex(movies: movies)
+                    traktListItems[listID] = movies
+                    traktListIndexes[listID] = TraktMediaIndex(items: movies)
                     if activeTab == .lists, selectedTraktListID == listID {
                         enrichActiveCollection()
                     }
@@ -457,14 +467,14 @@ final class DeckModel: ObservableObject {
                 guard traktGeneration == currentGen else { return }
 
                 if removing {
-                    watchlistMovies.removeAll { TraktMovieIndex.matches($0, movie) || $0.id == movie.id }
-                    watchlistIndex = TraktMovieIndex(movies: watchlistMovies)
+                    watchlistItems.removeAll { TraktMediaIndex.matches($0, movie) || $0.id == movie.id }
+                    watchlistIndex = TraktMediaIndex(items: watchlistItems)
                     notice = "Removed “\(movie.displayTitle)” from your Trakt watchlist."
                 } else {
-                    if !watchlistMovies.contains(where: { TraktMovieIndex.matches($0, movie) || $0.id == movie.id }) {
-                        watchlistMovies.insert(movie, at: 0)
+                    if !watchlistItems.contains(where: { TraktMediaIndex.matches($0, movie) || $0.id == movie.id }) {
+                        watchlistItems.insert(movie, at: 0)
                     }
-                    watchlistIndex = TraktMovieIndex(movies: watchlistMovies)
+                    watchlistIndex = TraktMediaIndex(items: watchlistItems)
                     notice = outcome == .alreadyPresent
                         ? "“\(movie.displayTitle)” is already on your Trakt watchlist."
                         : "Added “\(movie.displayTitle)” to your Trakt watchlist."
@@ -524,8 +534,8 @@ final class DeckModel: ObservableObject {
         guard traktGeneration == currentGen else { return }
 
         traktLists.insert(created, at: 0)
-        traktListMovies[created.id] = []
-        traktListIndexes[created.id] = TraktMovieIndex()
+        traktListItems[created.id] = []
+        traktListIndexes[created.id] = TraktMediaIndex()
         selectedTraktListID = created.id
 
         if let movie = pendingListMovie {
@@ -547,21 +557,21 @@ final class DeckModel: ObservableObject {
         removing: Bool,
         outcome: TraktMutationOutcome
     ) {
-        var existing = traktListMovies[listID] ?? []
+        var existing = traktListItems[listID] ?? []
         if removing {
-            existing.removeAll { TraktMovieIndex.matches($0, movie) || $0.id == movie.id }
-            traktListMovies[listID] = existing
-            traktListIndexes[listID] = TraktMovieIndex(movies: existing)
+            existing.removeAll { TraktMediaIndex.matches($0, movie) || $0.id == movie.id }
+            traktListItems[listID] = existing
+            traktListIndexes[listID] = TraktMediaIndex(items: existing)
             if outcome == .removed, let idx = traktLists.firstIndex(where: { $0.id == listID }) {
                 traktLists[idx].itemCount = max(traktLists[idx].itemCount - 1, 0)
             }
             notice = "Removed “\(movie.displayTitle)” from \(listName)."
         } else {
-            if !existing.contains(where: { TraktMovieIndex.matches($0, movie) || $0.id == movie.id }) {
+            if !existing.contains(where: { TraktMediaIndex.matches($0, movie) || $0.id == movie.id }) {
                 existing.insert(movie, at: 0)
             }
-            traktListMovies[listID] = existing
-            traktListIndexes[listID] = TraktMovieIndex(movies: existing)
+            traktListItems[listID] = existing
+            traktListIndexes[listID] = TraktMediaIndex(items: existing)
             if outcome == .added, let idx = traktLists.firstIndex(where: { $0.id == listID }) {
                 traktLists[idx].itemCount += 1
             }
@@ -650,12 +660,12 @@ final class DeckModel: ObservableObject {
         let title = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard ready, let client, !title.isEmpty else { return }
         clearSearch()
-        let version = revision, provider = addon
+        let version = revision, provider = addon, kind = searchKind
         searching = true
         searchTask = Task {
             defer { if revision == version { searching = false } }
             do {
-                let found = try await client.movies(in: provider, query: title)
+                let found = try await client.search(in: provider, query: title, kind: kind)
                 guard revision == version else { return }
                 results = found
                 searched = true
@@ -674,9 +684,9 @@ final class DeckModel: ObservableObject {
         case .search:
             startEnrichment(for: results)
         case .watchlist:
-            startEnrichment(for: watchlistMovies)
+            startEnrichment(for: watchlistItems)
         case .lists:
-            startEnrichment(for: activeTraktListMovies)
+            startEnrichment(for: activeTraktListItems)
         }
     }
 
@@ -767,13 +777,13 @@ final class DeckModel: ObservableObject {
         if let idx = results.firstIndex(where: { $0.id == movieID }) {
             results[idx].tmdb = details
         }
-        if let idx = watchlistMovies.firstIndex(where: { $0.id == movieID }) {
-            watchlistMovies[idx].tmdb = details
+        if let idx = watchlistItems.firstIndex(where: { $0.id == movieID }) {
+            watchlistItems[idx].tmdb = details
         }
-        for listID in traktListMovies.keys {
-            if var items = traktListMovies[listID], let idx = items.firstIndex(where: { $0.id == movieID }) {
+        for listID in traktListItems.keys {
+            if var items = traktListItems[listID], let idx = items.firstIndex(where: { $0.id == movieID }) {
                 items[idx].tmdb = details
-                traktListMovies[listID] = items
+                traktListItems[listID] = items
             }
         }
     }
@@ -785,12 +795,16 @@ final class DeckModel: ObservableObject {
         Task {
             defer { if generation == current { launching = false } }
             do {
-                try await client.requestSources(movie, in: provider)
+                try await client.openResult(movie, in: provider)
                 if generation == current && (activeTab != .search || revision == version) {
-                    notice = "Requested sources for \(movie.displayTitle) in \(provider.rawValue). Use the remote to choose on the TV."
+                    notice = movie.kind == .movie
+                        ? "Requested sources for \(movie.displayTitle) in \(provider.rawValue). Use the remote to choose on the TV."
+                        : "Opened \(provider.rawValue) for \(movie.displayTitle). Use the remote to browse episodes on the TV."
                 }
             } catch {
-                if generation == current { notice = Self.describe(error) }
+                if generation == current && (activeTab != .search || revision == version) {
+                    notice = Self.describe(error)
+                }
             }
         }
     }

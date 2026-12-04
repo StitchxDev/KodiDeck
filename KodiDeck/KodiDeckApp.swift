@@ -142,7 +142,7 @@ struct DeckView: View {
             statusBanners
             switch model.activeTab {
             case .search:
-                movieSearchContent
+                searchContent
             case .watchlist:
                 TraktWatchlistView(model: model)
             case .lists:
@@ -192,7 +192,7 @@ struct DeckView: View {
         case .search:
             return "Search"
         case .watchlist:
-            return model.hasTraktAuth ? "Watchlist (\(model.watchlistMovies.count))" : "Watchlist"
+            return model.hasTraktAuth ? "Watchlist (\(model.watchlistItems.count))" : "Watchlist"
         case .lists:
             return model.hasTraktAuth ? "Lists (\(model.traktLists.count))" : "Lists"
         }
@@ -239,12 +239,20 @@ struct DeckView: View {
         }
     }
 
-    private var movieSearchContent: some View {
+    private var searchContent: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Movie search").font(.system(size: 37, weight: .bold)).tracking(-1.4)
+            Text("Search movies and TV").font(.system(size: 37, weight: .bold)).tracking(-1.4)
+            Picker("Search type", selection: $model.searchKind) {
+                ForEach(MediaKind.allCases) { kind in
+                    Text(kind.title).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize(horizontal: true, vertical: false)
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Ink.muted)
-                TextField("Search by movie title", text: $model.query)
+                TextField("Search by \(model.searchKind.singular) title", text: $model.query)
                     .textFieldStyle(.plain).font(.system(size: 15)).onSubmit { model.search() }
                 Button("Search") { model.search() }
                     .buttonStyle(AccentButton()).disabled(!model.ready || model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.searching)
@@ -257,7 +265,7 @@ struct DeckView: View {
                     if model.ready {
                         Button("Browse on TV") {
                             let title = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let path = title.isEmpty ? "plugin://\(model.addon.id)/" : model.addon.searchPath(title)
+                            let path = title.isEmpty ? "plugin://\(model.addon.id)/" : model.addon.searchPath(title, kind: model.searchKind)
                             model.send("GUI.ActivateWindow", ["window": "videos", "parameters": [path, "return"]])
                         }.controlSize(.small).help("Open this add-on or title search in Kodi")
                     }
@@ -305,13 +313,13 @@ struct DeckView: View {
                 ) { ProgressView().controlSize(.small) }
             } else if model.results.isEmpty {
                 DeckEmptyState(
-                    symbol: "film.stack",
-                    title: model.searched ? "No movies found" : "Find a movie",
-                    message: model.searched ? "Try a different title or add-on." : "Search for a title, then open its source picker on the TV."
+                    symbol: model.searchKind == .movie ? "film.stack" : "tv",
+                    title: model.searched ? "No \(model.searchKind.singular)s found" : "Find a \(model.searchKind.singular)",
+                    message: model.searched ? "Try a different title or add-on." : "Enter a title to search \(model.addon.rawValue)."
                 ) { EmptyView() }
             } else {
                 HStack {
-                    SmallHeading("\(model.results.count) movie results")
+                    SmallHeading("\(model.results.count) \(model.results.count == 1 ? "result" : "results")")
                     Spacer()
                     if model.enrichingTMDb {
                         HStack(spacing: 6) {

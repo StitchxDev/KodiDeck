@@ -215,6 +215,48 @@ struct TMDbChecks {
         let matrix = try await apiClient.movie(for: matrixInput)
         try expect(matrix?.id == 603 && searchPaths == ["/3/search/movie", "/3/search/movie", "/3/movie/603"], "Title search fallback and year retry")
 
+        // A movie and a TV show can have the same TMDb ID.
+        let showDetails: [String: Any] = [
+            "id": 550, "name": "Example Series", "original_name": "Original Series",
+            "first_air_date": "2020-03-01", "overview": "A series synopsis", "episode_run_time": [45],
+            "content_ratings": ["results": [["iso_3166_1": "US", "rating": "TV-14"]]],
+            "external_ids": ["imdb_id": "tt7654321"], "poster_path": "/show.jpg"
+        ]
+        searchPaths.removeAll()
+        TMDbFixture.respond = { request in
+            let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+            let query = components.queryItems ?? []
+            searchPaths.append(components.path)
+            switch components.path {
+            case "/3/tv/550":
+                try expect(query.contains(URLQueryItem(name: "append_to_response", value: "credits,content_ratings,external_ids")), "TV detail fields")
+                return (200, showDetails)
+            case "/3/find/tt9999999":
+                return (200, ["movie_results": [["id": 603]], "tv_results": []])
+            case "/3/search/tv":
+                try expect(query.contains(URLQueryItem(name: "query", value: "Original Series")), "Search by series name")
+                try expect(query.contains(URLQueryItem(name: "first_air_date_year", value: "2020")), "Year of first airing")
+                return (200, ["results": [
+                    ["id": 9, "name": "Another Series", "first_air_date": "2020-04-01"],
+                    ["id": 550, "name": "Example Series", "original_name": "Original Series", "first_air_date": "2020-03-01"]
+                ]])
+            default:
+                throw DeckError("Unexpected TV lookup path \(components.path)")
+            }
+        }
+        let directShow = Movie(title: "Example Series", year: 2020, plot: "", sourcePath: "show/550", tmdbID: 550, kind: .tvShow)
+        let show = try await tokenClient.movie(for: directShow)
+        try expect(show?.title == "Example Series" && show?.year == 2020, "Use TV details with an overlapping movie ID")
+        try expect(show?.formattedRuntime == "45m" && show?.certification == "TV-14", "TV runtime and content rating")
+        try expect(show?.imdbID == "tt7654321" && show?.webURL?.path == "/tv/550", "TV detail links")
+        try expect(show?.posterThumbnailURL?.path == "/t/p/w342/show.jpg", "TV poster URL")
+        try expect(try await tokenClient.movie(for: fightClubInput) == fightClub, "TV lookup leaves cached movie intact")
+        try expect(try await tokenClient.movie(for: directShow) == show && searchPaths == ["/3/tv/550"], "Separate cached TV result")
+
+        let showByTitle = Movie(title: "Original Series (2020)", year: nil, plot: "", sourcePath: "show/fallback", imdbID: "tt9999999", kind: .tvShow)
+        try expect(try await apiClient.movie(for: showByTitle)?.id == 550, "TV search fallback after movie-only IMDb result")
+        try expect(searchPaths == ["/3/tv/550", "/3/find/tt9999999", "/3/search/tv", "/3/tv/550"], "TV lookup endpoint sequence")
+
         print("Passed TMDb credential, parsing, caching, fallback lookup, and artwork URL checks")
     }
 }

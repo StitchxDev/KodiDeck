@@ -71,7 +71,7 @@ struct AddonPickerMenu: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Select which Kodi add-on opens sources for movies in this view")
+        .help("Select which Kodi add-on opens titles in this view")
     }
 }
 
@@ -79,10 +79,10 @@ struct TraktWatchlistView: View {
     @ObservedObject var model: DeckModel
     @State private var filterText = ""
 
-    private var filteredMovies: [Movie] {
+    private var filteredItems: [Movie] {
         let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return model.watchlistMovies }
-        return model.watchlistMovies.filter {
+        guard !query.isEmpty else { return model.watchlistItems }
+        return model.watchlistItems.filter {
             $0.displayTitle.localizedCaseInsensitiveContains(query) ||
             ($0.displayYear.map(String.init)?.contains(query) ?? false)
         }
@@ -110,26 +110,26 @@ struct TraktWatchlistView: View {
                 DeckEmptyState(
                     symbol: "bookmark.square",
                     title: model.traktNeedsReauth ? "Reconnect your Trakt account" : "Connect your Trakt account",
-                    message: "Sign in with Trakt to browse your Watchlist, add movies from search results, and launch sources on Kodi."
+                    message: "Sign in with Trakt to save movies and TV shows from Search and open them on Kodi."
                 ) {
                     Button(model.traktNeedsReauth ? "Reconnect Trakt" : "Connect Trakt") {
                         model.showTraktSettings = true
                     }
                     .buttonStyle(AccentButton())
                 }
-            } else if model.loadingTrakt && model.watchlistMovies.isEmpty {
+            } else if model.loadingTrakt && model.watchlistItems.isEmpty {
                 DeckEmptyState(
                     symbol: "bookmark",
                     title: "Loading Watchlist…",
-                    message: "Fetching your Trakt Watchlist movies."
+                    message: "Fetching your Trakt Watchlist."
                 ) {
                     ProgressView().controlSize(.small)
                 }
-            } else if model.watchlistMovies.isEmpty {
+            } else if model.watchlistItems.isEmpty {
                 DeckEmptyState(
                     symbol: "bookmark",
                     title: "Your Watchlist is empty",
-                    message: "Click the bookmark icon on any movie in Search to add it to your Trakt Watchlist."
+                    message: "Click the bookmark icon on a movie or TV show in Search to add it to your Watchlist."
                 ) {
                     Button("Go to Search") { model.activeTab = .search }
                         .buttonStyle(AccentButton())
@@ -138,7 +138,7 @@ struct TraktWatchlistView: View {
                 filterRow(placeholder: "Filter watchlist", text: $filterText)
 
                 HStack {
-                    SmallHeading(countHeading(filtered: filteredMovies.count, total: model.watchlistMovies.count))
+                    SmallHeading(countHeading(filtered: filteredItems.count, total: model.watchlistItems.count))
                     Spacer()
                     if model.loadingTrakt {
                         HStack(spacing: 6) {
@@ -157,18 +157,18 @@ struct TraktWatchlistView: View {
                     TMDbSetupBanner(model: model)
                 }
 
-                if filteredMovies.isEmpty {
+                if filteredItems.isEmpty {
                     DeckEmptyState(
                         symbol: "magnifyingglass",
                         title: "No matches",
-                        message: "No Watchlist movies match “\(filterText)”."
+                        message: "No Watchlist titles match “\(filterText)”."
                     ) {
                         Button("Clear filter") { filterText = "" }
                     }
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            ForEach(filteredMovies) { movie in
+                            ForEach(filteredItems) { movie in
                                 MovieResultRow(
                                     model: model,
                                     movie: movie,
@@ -191,12 +191,12 @@ struct TraktListsView: View {
     @State private var filterText = ""
 
     private var activeList: TraktCustomList? { model.selectedTraktList }
-    private var listMovies: [Movie] { model.activeTraktListMovies }
+    private var listItems: [Movie] { model.activeTraktListItems }
 
-    private var filteredMovies: [Movie] {
+    private var filteredItems: [Movie] {
         let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return listMovies }
-        return listMovies.filter {
+        guard !query.isEmpty else { return listItems }
+        return listItems.filter {
             $0.displayTitle.localizedCaseInsensitiveContains(query) ||
             ($0.displayYear.map(String.init)?.contains(query) ?? false)
         }
@@ -231,7 +231,7 @@ struct TraktListsView: View {
                 DeckEmptyState(
                     symbol: "list.bullet.rectangle",
                     title: model.traktNeedsReauth ? "Reconnect your Trakt account" : "Connect your Trakt account",
-                    message: "Sign in with Trakt to browse your custom lists, organize movies from search results, and launch sources on Kodi."
+                    message: "Sign in with Trakt to organize movies and TV shows in custom lists and open them on Kodi."
                 ) {
                     Button(model.traktNeedsReauth ? "Reconnect Trakt" : "Connect Trakt") {
                         model.showTraktSettings = true
@@ -250,7 +250,7 @@ struct TraktListsView: View {
                 DeckEmptyState(
                     symbol: "list.bullet.rectangle",
                     title: "No Trakt lists yet",
-                    message: "Create a custom list to collect movies from your searches or Trakt."
+                    message: "Create a custom list to collect movies and TV shows."
                 ) {
                     Button("Create Trakt list") { model.beginCreateList() }
                         .buttonStyle(AccentButton())
@@ -285,33 +285,33 @@ struct TraktListsView: View {
                 if let activeList {
                     listHeaderDetails(activeList)
 
-                    if !listMovies.isEmpty {
+                    if !listItems.isEmpty {
                         filterRow(placeholder: "Filter \(activeList.name)", text: $filterText)
                     }
 
                     Divider()
 
                     let isLoadingSelected = model.loadingTraktListIDs.contains(activeList.id)
-                    if isLoadingSelected && listMovies.isEmpty {
+                    if isLoadingSelected && listItems.isEmpty {
                         DeckEmptyState(
                             symbol: "film.stack",
                             title: "Loading \(activeList.name)…",
-                            message: "Fetching movies in this Trakt list."
+                            message: "Fetching titles in this Trakt list."
                         ) {
                             ProgressView().controlSize(.small)
                         }
-                    } else if listMovies.isEmpty {
+                    } else if listItems.isEmpty {
                         DeckEmptyState(
                             symbol: "film.stack",
-                            title: "No movies in \(activeList.name)",
-                            message: "Add movies to this list from Search results or your Watchlist."
+                            title: "No titles in \(activeList.name)",
+                            message: "Add movies or TV shows from Search or your Watchlist."
                         ) {
-                            Button("Search movies") { model.activeTab = .search }
+                            Button("Go to Search") { model.activeTab = .search }
                                 .buttonStyle(AccentButton())
                         }
                     } else {
                         HStack {
-                            SmallHeading(countHeading(filtered: filteredMovies.count, total: listMovies.count))
+                            SmallHeading(countHeading(filtered: filteredItems.count, total: listItems.count))
                             Spacer()
                             if isLoadingSelected {
                                 HStack(spacing: 6) {
@@ -330,18 +330,18 @@ struct TraktListsView: View {
                             TMDbSetupBanner(model: model)
                         }
 
-                        if filteredMovies.isEmpty {
+                        if filteredItems.isEmpty {
                             DeckEmptyState(
                                 symbol: "magnifyingglass",
                                 title: "No matches",
-                                message: "No movies in \(activeList.name) match “\(filterText)”."
+                                message: "No titles in \(activeList.name) match “\(filterText)”."
                             ) {
                                 Button("Clear filter") { filterText = "" }
                             }
                         } else {
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 10) {
-                                    ForEach(filteredMovies) { movie in
+                                    ForEach(filteredItems) { movie in
                                         MovieResultRow(
                                             model: model,
                                             movie: movie,
@@ -416,7 +416,7 @@ private func filterRow(placeholder: String, text: Binding<String>) -> some View 
 
 private func countHeading(filtered: Int, total: Int) -> String {
     if filtered == total {
-        return "\(total) \(total == 1 ? "movie" : "movies")"
+        return "\(total) \(total == 1 ? "title" : "titles")"
     }
-    return "\(filtered) of \(total) movies"
+    return "\(filtered) of \(total) titles"
 }

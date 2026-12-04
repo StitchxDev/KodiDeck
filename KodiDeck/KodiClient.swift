@@ -95,15 +95,23 @@ struct KodiClient {
     }
 
     func movies(in addon: Addon, query: String) async throws -> [Movie] {
+        try await search(in: addon, query: query, kind: .movie)
+    }
+
+    func search(in addon: Addon, query: String, kind: MediaKind) async throws -> [Movie] {
         let result = try await call("Files.GetDirectory", [
-            "directory": addon.searchPath(query), "media": "video", "properties": ["title", "year", "plot", "uniqueid", "imdbnumber", "art"]
+            "directory": addon.searchPath(query, kind: kind), "media": "video", "properties": ["title", "year", "plot", "uniqueid", "imdbnumber", "art"]
         ], timeout: 60)
         guard let object = result as? [String: Any] else { throw DeckError("The add-on returned an unreadable directory.") }
         let rows = object["files"] as? [[String: Any]] ?? []
         var seen = Set<String>()
-        let movies = rows.compactMap { addon.movie(from: $0) }.filter { seen.insert($0.id).inserted }
-        if !rows.isEmpty && movies.isEmpty { throw DeckError("\(addon.rawValue) returned no compatible movie links. Open the add-on on the TV to browse its results.") }
-        return movies
+        let results = rows.compactMap { addon.movie(from: $0, kind: kind) }.filter { seen.insert($0.id).inserted }
+        if !rows.isEmpty && results.isEmpty { throw DeckError("\(addon.rawValue) returned no compatible \(kind.singular) links. Use Browse on TV to see its results.") }
+        return results
+    }
+
+    func openVideoDirectory(_ path: String) async throws {
+        try await call("GUI.ActivateWindow", ["window": "videos", "parameters": [path, "return"]])
     }
 
     func requestSources(_ movie: Movie) async throws {
@@ -112,6 +120,18 @@ struct KodiClient {
 
     func requestSources(_ movie: Movie, in addon: Addon) async throws {
         try await call("Player.Open", ["item": ["file": movie.playbackPath(for: addon)]])
+    }
+
+    func openResult(_ item: Movie, in addon: Addon) async throws {
+        if item.kind == .tvShow {
+            let source = URLComponents(string: item.sourcePath)
+            let path = source?.scheme == "plugin" && source?.host == addon.id
+                ? item.sourcePath
+                : addon.searchPath(item.displayTitle, kind: .tvShow)
+            try await openVideoDirectory(path)
+        } else {
+            try await requestSources(item, in: addon)
+        }
     }
 
     func kodiFocus() async throws -> String {

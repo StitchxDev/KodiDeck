@@ -97,21 +97,26 @@ jobs:
           dmg_sha = os.environ["DMG_SHA"]
           pkg_sha = os.environ["PKG_SHA"]
 
+          changes_path = pathlib.Path(f".github/release-notes/v{version}.md")
+          changes = changes_path.read_text(encoding="utf-8").strip() if changes_path.is_file() else textwrap.dedent("""\
+          - **Trakt Watchlist & Custom Lists:** Dedicated **Watchlist** and **Lists** tabs to browse, filter, and manage your Trakt collections right inside Kodi Deck.
+          - **Add to Watchlist & Lists from Search:** Bookmark movies to your Trakt Watchlist or toggle membership across your custom Trakt lists directly from search result rows and movie detail sheets (plus create new custom lists inline).
+          - **Launch Kodi Sources from Trakt:** Click **Select sources** on any Watchlist or custom list movie to open the stream picker in POV, Umbrella, Red Light, or Fen Light on your TV, with full TMDb artwork & metadata enrichment.
+          - **Trakt OAuth PKCE Sign-In (`⇧⌘T`):** Works with modern secretless Trakt PKCE apps (Client ID + automatic `127.0.0.1:43829` loopback callback or manual URL/code fallback) as well as legacy Client Secret / Device Code apps, with automatic single-flight token refresh.
+          """).strip()
+
           notes = textwrap.dedent(f"""\
           ## Kodi Deck v{version}
 
           Native macOS SwiftUI remote for Kodi (Universal binary for Apple Silicon & Intel, macOS 14.0+).
 
           ### What's New in v{version}
-          - **Trakt Watchlist & Custom Lists:** Dedicated **Watchlist** and **Lists** tabs to browse, filter, and manage your Trakt collections right inside Kodi Deck.
-          - **Add to Watchlist & Lists from Search:** Bookmark movies to your Trakt Watchlist or toggle membership across your custom Trakt lists directly from search result rows and movie detail sheets (plus create new custom lists inline).
-          - **Launch Kodi Sources from Trakt:** Click **Select sources** on any Watchlist or custom list movie to open the stream picker in POV, Umbrella, Red Light, or Fen Light on your TV, with full TMDb artwork & metadata enrichment.
-          - **Trakt OAuth PKCE Sign-In (`⇧⌘T`):** Works with modern secretless Trakt PKCE apps (Client ID + automatic `127.0.0.1:43829` loopback callback or manual URL/code fallback) as well as legacy Client Secret / Device Code apps, with automatic single-flight token refresh.
+          {{changes}}
 
           ### Highlights
           - **Kodi Add-on Search & Source Picker:** Search installed **POV**, **Umbrella**, **Red Light**, and **Fen Light** add-ons over HTTP/HTTPS JSON-RPC 2.0 and launch manual source selection on your TV.
           - **Trakt Integration:** Sync Watchlist and personal lists via Trakt API v2 (`⇧⌘T`), toggle membership from search results, create lists, and launch playback on Kodi.
-          - **TMDb Cover Art & Movie Details:** Optional TMDb API v3 integration (`⇧⌘,`) fetching posters, backdrops, ratings, runtime, genres, certifications, director, and cast with concurrent loading and in-memory caching.
+          - **TMDb Cover Art & Details:** Optional TMDb API v3 integration (`⇧⌘,`) fetching posters, backdrops, ratings, runtime, genres, certifications, and cast with concurrent loading and in-memory caching.
           - **Discovery & Remote Controls:** Bonjour (`_xbmc-jsonrpc-h._tcp`) discovery resolving LAN IPv4 addresses, D-pad & playback controls, keyboard shortcuts (`⌥⌘` arrows / Return / Delete), and **Type on TV** text input.
           - **Local App Data Storage:** Kodi passwords, optional TMDb credentials, and Trakt OAuth tokens stay in local app preferences (`UserDefaults`) with zero third-party package dependencies.
 
@@ -126,7 +131,7 @@ jobs:
           {dmg_sha}  Kodi-Deck-{version}.dmg
           {pkg_sha}  Kodi-Deck-{version}.pkg
           ```
-          """)
+          """).replace("{changes}", changes)
           pathlib.Path("build/release-notes.md").write_text(notes, encoding="utf-8")
           PY
 

@@ -281,11 +281,18 @@ struct TraktChecks {
         let updates = await recorder.updates
         try expect(updates.last?.refreshToken == "ref-rotated" && updates.last?.isVIP == true, "Recorded rotated token and profile")
 
-        // 4. Paginated watchlist + extended movie metadata + custom list items
+        // 4. Paginated mixed-media Watchlist and custom list items
+        let show: [String: Any] = [
+            "type": "show",
+            "show": [
+                "title": "Severance", "year": 2022, "first_aired": "2022-02-18T02:00:00.000Z",
+                "ids": ["trakt": 17, "slug": "severance", "tmdb": 157336]
+            ]
+        ]
         TraktFixture.respond = { request, _ in
             let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
             let page = components.queryItems?.first(where: { $0.name == "page" })?.value ?? "1"
-            if components.path == "/sync/watchlist/movies" {
+            if components.path == "/sync/watchlist" {
                 if page == "1" {
                     return (200, ["X-Pagination-Page-Count": "2"], [
                         [
@@ -305,7 +312,8 @@ struct TraktChecks {
                                 "ids": ["trakt": 17, "slug": "interstellar-2014", "imdb": "tt0816692", "tmdb": 157336]
                             ]
                         ],
-                        ["type": "show", "show": ["title": "Severance", "year": 2022, "ids": ["trakt": 99]]]
+                        show,
+                        ["type": "episode", "episode": ["title": "Good News About Hell"], "show": show["show"]!]
                     ])
                 } else {
                     return (200, ["X-Pagination-Page-Count": "2"], [
@@ -321,7 +329,7 @@ struct TraktChecks {
                     ])
                 }
             }
-            if components.path == "/users/me/lists/777/items/movies" {
+            if components.path == "/users/me/lists/777/items" {
                 return (200, ["X-Pagination-Page-Count": "1"], [
                     [
                         "rank": 1,
@@ -331,27 +339,35 @@ struct TraktChecks {
                             "year": 2024,
                             "ids": ["trakt": 154817, "slug": "dune-part-two-2024", "imdb": "tt15239678", "tmdb": 693134]
                         ]
-                    ]
+                    ],
+                    show
                 ])
             }
             throw DeckError("Unexpected path \(components.path)")
         }
 
-        let watchlist = try await client.fetchWatchlistMovies()
-        try expect(watchlist.count == 2 && watchlist[0].displayTitle == "Interstellar" && watchlist[1].displayTitle == "Arrival", "Paginated watchlist movies and filtered non-movies")
+        let watchlist = try await client.fetchWatchlist()
+        try expect(watchlist.map(\.displayTitle) == ["Interstellar", "Severance", "Arrival"], "Paginated Watchlist preserves movie and show order and skips episodes")
         try expect(watchlist[0].displayRuntime == "2h 49m" && watchlist[0].displayGenres == ["Science Fiction", "Drama"] && watchlist[0].displayCertification == "PG-13", "Parsed Trakt extended metadata")
+        try expect(watchlist[1].kind == .tvShow && watchlist[1].traktInfo?.releaseDate == "2022-02-18", "Parsed TV show and first air date")
+        try expect(watchlist[0].id != watchlist[1].id && watchlist[1].traktWebURL?.path == "/shows/severance", "TV shows have separate IDs and link to their Trakt show page")
 
-        let listMovies = try await client.fetchListMovies(listID: "777")
-        try expect(listMovies.count == 1 && listMovies[0].traktID == 154817, "Fetched custom list movies")
+        let listItems = try await client.fetchListItems(listID: "777")
+        try expect(listItems.map(\.kind) == [.movie, .tvShow] && listItems[0].traktID == 154817, "Fetched movies and TV shows in a custom list")
 
         // 5. Watchlist / list membership matching & add-on playback URLs
-        let watchlistIndex = TraktMovieIndex(movies: watchlist)
+        let watchlistIndex = TraktMediaIndex(items: watchlist)
         let kodiInterstellar = Movie(title: "Interstellar", year: 2014, plot: "", sourcePath: "plugin://plugin.video.pov/?mode=play_media&tmdb_id=157336", tmdbID: 157336)
         let kodiDifferentID = Movie(title: "Arrival", year: 2016, plot: "", sourcePath: "plugin://plugin.video.pov/?mode=play_media&tmdb_id=999999", tmdbID: 999999)
         let kodiNoID = Movie(title: "Arrival", year: 2016, plot: "", sourcePath: "plugin://plugin.video.pov/?mode=play_media&title=Arrival")
         try expect(watchlistIndex.contains(kodiInterstellar), "Matches search movie by TMDb ID")
         try expect(!watchlistIndex.contains(kodiDifferentID), "Does not false-match different TMDb ID with same title")
         try expect(watchlistIndex.contains(kodiNoID), "Falls back to normalized title + year when IDs are absent")
+        let kodiShow = Movie(title: "Severance", year: 2022, plot: "", sourcePath: "plugin://show", tmdbID: 157336, kind: .tvShow)
+        let sameTitleMovie = Movie(title: "Severance", year: 2022, plot: "", sourcePath: "plugin://movie")
+        let movieIndex = TraktMediaIndex(items: [watchlist[0]])
+        try expect(watchlistIndex.contains(kodiShow) && !movieIndex.contains(kodiShow), "TV membership checks only matches other TV shows by ID")
+        try expect(!watchlistIndex.contains(sameTitleMovie) && !TraktMediaIndex.matches(watchlist[0], kodiShow), "Identity and title fallback never match across media kinds")
 
         try expect(kodiInterstellar.playbackPath(for: .umbrella) == kodiInterstellar.sourcePath, "Preserve original Kodi plugin sourcePath")
         let traktUmbrellaPath = watchlist[0].playbackPath(for: .umbrella)
@@ -396,6 +412,29 @@ struct TraktChecks {
         try expect(createdList.id == "888" && createdList.privacy == .friends, "Created list response")
         try expect(try await client.addToList(listID: createdList.id, movie: fightClub) == .alreadyPresent, "Detect already-existing list item")
         try expect(try await client.removeFromList(listID: createdList.id, movie: fightClub) == .removed, "List remove outcome")
+
+        TraktFixture.respond = { request, body in
+            let json = jsonObject(body)
+            let shows = json["shows"] as? [[String: Any]] ?? []
+            let ids = shows.first?["ids"] as? [String: Any] ?? [:]
+            try expect(request.httpMethod == "POST" && json["movies"] == nil && ids["tmdb"] as? Int == 157336, "TV mutation uses the shows key and show IDs")
+            switch request.url!.path {
+            case "/sync/watchlist":
+                return (201, [:], ["added": ["shows": 1], "existing": ["shows": 0]])
+            case "/sync/watchlist/remove":
+                return (200, [:], ["deleted": ["shows": 1], "not_found": ["shows": []]])
+            case "/users/me/lists/888/items":
+                return (201, [:], ["added": ["shows": 0], "existing": ["shows": 1]])
+            case "/users/me/lists/888/items/remove":
+                return (200, [:], ["deleted": ["shows": 0], "not_found": ["shows": shows]])
+            default:
+                throw DeckError("Unexpected TV show mutation")
+            }
+        }
+        try expect(try await client.addToWatchlist(movie: kodiShow) == .added, "Add a TV show to the Watchlist")
+        try expect(try await client.removeFromWatchlist(movie: kodiShow) == .removed, "Remove a TV show from the Watchlist")
+        try expect(try await client.addToList(listID: createdList.id, movie: kodiShow) == .alreadyPresent, "Detect a TV show already on a custom list")
+        try expect(try await client.removeFromList(listID: createdList.id, movie: kodiShow) == .notFound, "Detect a TV show missing from a custom list")
 
         TraktFixture.respond = { _, _ in (420, [:], ["error": "account_limit_exceeded"]) }
         do {

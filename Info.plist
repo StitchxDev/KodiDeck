@@ -13,9 +13,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.0</string>
+	<string>0.2.1</string>
 	<key>CFBundleVersion</key>
-	<string>4</string>
+	<string>5</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSAppTransportSecurity</key>
@@ -28,6 +28,6 @@
 	<key>NSBonjourServices</key>
 	<array><string>_xbmc-jsonrpc-h._tcp</string></array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Kodi Deck discovers Kodi devices on your network and connects to the one you choose to search movies and control playback.</string>
+	<string>Kodi Deck discovers Kodi devices on your network and connects to the one you choose to search movies and TV shows and control playback.</string>
 </dict>
 </plist>

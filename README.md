@@ -27,7 +27,7 @@
 
 ---
 
-Kodi Deck talks directly to Kodi’s JSON-RPC server over HTTP or HTTPS from your Mac. Search for a movie across your enabled add-ons, inspect ratings, cast, and cover art, save picks to your **Trakt** Watchlist or custom lists, and click **Select sources** to open the stream picker on your TV—then steer playback with the on-screen D-pad or keyboard shortcuts.
+Kodi Deck talks directly to Kodi’s JSON-RPC server over HTTP or HTTPS from your Mac. Search enabled add-ons for movies and TV shows, inspect ratings, cast, and cover art, and save titles to your **Trakt** Watchlist or custom lists. Click **Select sources** for a movie or **Open on TV** to browse a show’s episodes in Kodi, then use the on-screen D-pad or keyboard shortcuts.
 
 ## Features
 
@@ -38,7 +38,7 @@ Kodi Deck talks directly to Kodi’s JSON-RPC server over HTTP or HTTPS from you
       Automatically discovers Kodi instances advertising <code>_xbmc-jsonrpc-h._tcp</code> on your LAN and resolves IPv4 + HTTP port, or connects via manual IP, hostname, or HTTPS reverse proxy.
     </td>
     <td width="50%" valign="top">
-      <strong>Multi-Add-on Movie Search</strong><br />
+      <strong>Movie and TV Show Search</strong><br />
       Queries <strong>POV</strong>, <strong>Umbrella</strong>, <strong>Red Light</strong>, and <strong>Fen Light</strong> directly over JSON-RPC using the provider accounts already configured in Kodi.
     </td>
   </tr>
@@ -140,7 +140,7 @@ ditto "/tmp/kodi-deck-build/Build/Products/Release/Kodi Deck.app" "/Applications
 
 ## Search and source selection
 
-Select one of your enabled Kodi video add-ons, enter a movie title, and press <kbd>↩</kbd>. Switching add-ons re-runs the active search against the newly selected add-on using the provider accounts already configured in Kodi.
+Choose **Movies** or **TV Shows**, select an enabled Kodi video add-on, enter a title, and press <kbd>↩</kbd>. Switching the search type or add-on re-runs the current query using the provider accounts already configured in Kodi.
 
 | Add-on | Kodi Plugin ID | Source-Selection Route | Maintainer / Repo |
 | :--- | :--- | :--- | :--- |
@@ -150,20 +150,21 @@ Select one of your enabled Kodi video add-ons, enter a movie title, and press <k
 | **Fen Light** | `plugin.video.fenlight` | `playback.media` (`autoplay=false`) | Tikipeter / [FenlightAnonyMouse](https://github.com/FenlightAnonyMouse/FenlightAnonyMouse.github.io) |
 
 - **Select sources:** Calls `Player.Open` with the add-on’s original item parameters, TMDb/IMDb IDs, and metadata preserved.
+- **Open on TV:** Opens a TV show’s seasons or episodes in Kodi so you can choose an episode with the remote.
 - **Browse on TV:** Some add-on versions use custom dialogs or block external playback routes; click **Browse on TV** to open the search directly inside Kodi (`GUI.ActivateWindow`) and pick the title on screen ([Player route definitions](https://github.com/Addonniss/tmdb_helperplayers) · [Kodi JSON-RPC API](https://kodi.wiki/view/JSON-RPC_API)).
 - **On the TV:** Polls `XBMC.GetInfoLabels` every 3 seconds (`System.CurrentWindow`, `System.CurrentControl`, `ListItem.Label`) so you can follow Kodi menus from your Mac.
 
 ## Trakt watchlist and lists
 
-Connect your Trakt account to browse your Watchlist and personal lists alongside movie search:
+Connect your Trakt account to browse movies and TV shows in your Watchlist and personal lists.
 
 1. Create a free API application at [trakt.tv/oauth/applications](https://trakt.tv/oauth/applications) with **Sign users in with PKCE** enabled and **Redirect URI** set to `http://127.0.0.1:43829/callback`.
 2. Click **Connect Trakt** in the top bar (or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>T</kbd>) and paste your **Client ID** (PKCE apps do not issue a Client Secret; legacy apps with a Client Secret are also supported under the optional secret section).
 3. Click **Sign in with Trakt** and approve Kodi Deck in your browser—Kodi Deck captures the localhost callback automatically (or accepts a pasted redirect URL/code as fallback).
 
 Once signed in:
-- **Search actions:** Every search result row and movie detail sheet includes a **Watchlist** bookmark button and an **Add to list** menu showing your custom lists with live membership checkmarks and a **New list…** option.
-- **Watchlist & Lists tabs:** Switch between **Search**, **Watchlist**, and **Lists** to filter, inspect, remove items, create new custom lists, or launch **Select sources** directly to Kodi using your chosen add-on.
+- **Search results and details** for movies and TV shows offer a **Watchlist** bookmark and an **Add to list** menu with membership checkmarks and a **New list…** option.
+- **Watchlist & Lists tabs:** Filter, inspect, or remove saved titles and create new lists. Use **Select sources** for a movie or **Open on TV** for a show in your chosen Kodi add-on.
 - **Automatic token rotation:** Access and refresh tokens are stored locally in `UserDefaults` and refreshed automatically via `auth.trakt.tv`.
 
 ## TMDb artwork and info
@@ -180,13 +181,13 @@ Results are enriched up to **6 concurrent requests** at a time, cached in memory
 
 | Priority | Source / Strategy | Endpoint | Notes |
 | :---: | :--- | :--- | :--- |
-| **1** | Direct TMDb ID from add-on row | `/3/movie/{id}` | Fetches localized details, credits, and release certifications |
-| **2** | IMDb ID fallback (`tt…`) | `/3/find/{imdb_id}?external_source=imdb_id` | Resolves TMDb ID, then loads full movie details |
-| **3** | Title & release year search | `/3/search/movie` | Strips trailing year hints if needed; retries without year if empty |
+| **1** | Direct TMDb ID from add-on row | `/3/movie/{id}` or `/3/tv/{id}` | Fetches localized details, credits, and content ratings |
+| **2** | IMDb ID fallback (`tt…`) | `/3/find/{imdb_id}?external_source=imdb_id` | Resolves the TMDb ID for the selected media type |
+| **3** | Title and year search | `/3/search/movie` or `/3/search/tv` | Strips trailing year hints and retries without a year if needed |
 
 - If a localized synopsis is empty, Kodi Deck automatically falls back to `en-US` overview text and retries HTTP `429` rate limits using `Retry-After`.
-- Clicking any poster, title, or info button opens a detail sheet with a backdrop header, full synopsis, credits, **Watchlist** / **Add to list** controls, and direct **TMDb**, **IMDb**, and **Trakt** links.
-- Movie search and **Select sources** continue working normally even when no TMDb credential is configured (including unwrapping `image://` TMDb URLs supplied directly by Kodi).
+- Clicking a poster, title, or info button opens the detail sheet with artwork, synopsis, credits, and links to **TMDb**, **IMDb**, and **Trakt** when available.
+- Search and opening titles on the TV work without a TMDb credential. Kodi Deck can still show TMDb artwork supplied directly by Kodi.
 
 *This product uses the TMDB API but is not endorsed or certified by TMDB.*
 
@@ -209,7 +210,7 @@ The right sidebar drives Kodi’s navigation, playback, text entry, and status r
 | Navigate Up / Down / Left / Right | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>↑</kbd> &nbsp; <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>↓</kbd> &nbsp; <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>←</kbd> &nbsp; <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>→</kbd> |
 | Select (OK) | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>↩</kbd> |
 | Back | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>⌫</kbd> |
-| Run movie search / Send TV text *(in input field)* | <kbd>↩</kbd> |
+| Run title search / Send TV text *(in input field)* | <kbd>↩</kbd> |
 | Connection settings | <kbd>⌘</kbd> <kbd>,</kbd> |
 | TMDb settings | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>,</kbd> |
 | Trakt account | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>T</kbd> |
@@ -270,7 +271,7 @@ swiftc KodiDeck/Addons.swift KodiDeck/Connection.swift KodiDeck/KodiClient.swift
 │   └── release.yml             CI test, Universal build, DMG/PKG & GitHub Release workflow
 ├── docs/
 │   └── icon.png                App icon preview rendered in README
-├── Info.plist                  App metadata, bundle version (0.2.0), Bonjour & ATS rules
+├── Info.plist                  App metadata, bundle version, Bonjour & ATS rules
 ├── LICENSE                     MIT License
 └── Kodi Deck.xcodeproj         Xcode project configuration
 ```

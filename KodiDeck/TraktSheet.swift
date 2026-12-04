@@ -26,7 +26,7 @@ struct TraktSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Trakt").font(.system(size: 27, weight: .bold))
-            Text("Connect your Trakt account to browse your Watchlist and custom lists, and add movies directly from search results.")
+            Text("Connect your Trakt account to browse your Watchlist and custom lists, and save movies and TV shows from Search.")
                 .foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -129,7 +129,7 @@ struct TraktSheet: View {
                                 .background(Ink.mint, in: RoundedRectangle(cornerRadius: 4))
                         }
                     }
-                    Text("\(model.watchlistMovies.count) in Watchlist · \(model.traktLists.count) custom \(model.traktLists.count == 1 ? "list" : "lists")")
+                    Text("\(model.watchlistItems.count) in Watchlist · \(model.traktLists.count) custom \(model.traktLists.count == 1 ? "list" : "lists")")
                         .font(.caption)
                         .foregroundStyle(Ink.muted)
                 }

@@ -1,5 +1,11 @@
 import Foundation
 
+private extension MediaKind {
+    var tmdbTitleKey: String { self == .movie ? "title" : "name" }
+    var tmdbOriginalTitleKey: String { self == .movie ? "original_title" : "original_name" }
+    var tmdbDateKey: String { self == .movie ? "release_date" : "first_air_date" }
+}
+
 enum TMDbCredential: Equatable, Sendable {
     case apiKey(String)
     case bearerToken(String)
@@ -26,6 +32,7 @@ enum TMDbCredential: Equatable, Sendable {
 }
 
 struct TMDbMovie: Hashable, Sendable {
+    let kind: MediaKind
     let id: Int
     let title: String
     let originalTitle: String?
@@ -47,7 +54,7 @@ struct TMDbMovie: Hashable, Sendable {
     var posterThumbnailURL: URL? { Self.imageURL(posterPath, size: "w342") }
     var posterLargeURL: URL? { Self.imageURL(posterPath, size: "w500") }
     var backdropURL: URL? { Self.imageURL(backdropPath, size: "w780") }
-    var webURL: URL? { URL(string: "https://www.themoviedb.org/movie/\(id)") }
+    var webURL: URL? { URL(string: "https://www.themoviedb.org/\(kind.tmdbPath)/\(id)") }
     var imdbURL: URL? {
         guard let imdbID, imdbID.hasPrefix("tt") else { return nil }
         return URL(string: "https://www.imdb.com/title/\(imdbID)/")
@@ -72,25 +79,25 @@ struct TMDbAuthError: LocalizedError {
 actor TMDbCache {
     static let shared = TMDbCache()
 
-    private var byTMDbID: [Int: TMDbMovie] = [:]
-    private var byIMDbID: [String: TMDbMovie] = [:]
-    private var byTitleYear: [String: TMDbMovie] = [:]
+    private var byTMDbID: [MediaKind: [Int: TMDbMovie]] = [:]
+    private var byIMDbID: [MediaKind: [String: TMDbMovie]] = [:]
+    private var byTitleYear: [MediaKind: [String: TMDbMovie]] = [:]
 
-    func movie(tmdbID: Int?, imdbID: String?, title: String, year: Int?) -> TMDbMovie? {
-        if let tmdbID, let hit = byTMDbID[tmdbID] { return hit }
-        if let imdbID, !imdbID.isEmpty, let hit = byIMDbID[imdbID] { return hit }
-        return byTitleYear[Self.searchKey(title: title, year: year)]
+    func movie(tmdbID: Int?, imdbID: String?, title: String, year: Int?, kind: MediaKind = .movie) -> TMDbMovie? {
+        if let tmdbID, let hit = byTMDbID[kind]?[tmdbID] { return hit }
+        if let imdbID, !imdbID.isEmpty, let hit = byIMDbID[kind]?[imdbID] { return hit }
+        return byTitleYear[kind]?[Self.searchKey(title: title, year: year)]
     }
 
     func store(_ movie: TMDbMovie, requestedTitle: String? = nil, requestedYear: Int? = nil) {
-        byTMDbID[movie.id] = movie
+        byTMDbID[movie.kind, default: [:]][movie.id] = movie
         if let imdbID = movie.imdbID, !imdbID.isEmpty {
-            byIMDbID[imdbID] = movie
+            byIMDbID[movie.kind, default: [:]][imdbID] = movie
         }
         if let requestedTitle {
-            byTitleYear[Self.searchKey(title: requestedTitle, year: requestedYear)] = movie
+            byTitleYear[movie.kind, default: [:]][Self.searchKey(title: requestedTitle, year: requestedYear)] = movie
         }
-        byTitleYear[Self.searchKey(title: movie.title, year: movie.year)] = movie
+        byTitleYear[movie.kind, default: [:]][Self.searchKey(title: movie.title, year: movie.year)] = movie
     }
 
     private static func searchKey(title: String, year: Int?) -> String {
@@ -144,25 +151,26 @@ struct TMDbClient: Sendable {
     }
 
     func movie(for item: Movie) async throws -> TMDbMovie? {
-        if let cached = await cache.movie(tmdbID: item.tmdbID, imdbID: item.imdbID, title: item.title, year: item.year) {
+        let kind = item.kind
+        if let cached = await cache.movie(tmdbID: item.tmdbID, imdbID: item.imdbID, title: item.title, year: item.year, kind: kind) {
             return cached
         }
 
-        if let tmdbID = item.tmdbID, let direct = try await fetchDetails(id: tmdbID) {
+        if let tmdbID = item.tmdbID, let direct = try await fetchDetails(id: tmdbID, kind: kind) {
             await cache.store(direct, requestedTitle: item.title, requestedYear: item.year)
             return direct
         }
 
-        if let imdbID = item.imdbID, imdbID.hasPrefix("tt"), let foundID = try await findMovieID(imdbID: imdbID),
-           let fromIMDb = try await fetchDetails(id: foundID) {
+        if let imdbID = item.imdbID, imdbID.hasPrefix("tt"), let foundID = try await findID(imdbID: imdbID, kind: kind),
+           let fromIMDb = try await fetchDetails(id: foundID, kind: kind) {
             await cache.store(fromIMDb, requestedTitle: item.title, requestedYear: item.year)
             return fromIMDb
         }
 
         let (cleanedTitle, inferredYear) = Self.strippedTitleAndYear(from: item.title)
         let targetYear = (item.year ?? 0) > 1880 ? item.year : inferredYear
-        if let matchedID = try await searchMovieID(title: cleanedTitle, year: targetYear),
-           let fromSearch = try await fetchDetails(id: matchedID) {
+        if let matchedID = try await searchID(title: cleanedTitle, year: targetYear, kind: kind),
+           let fromSearch = try await fetchDetails(id: matchedID, kind: kind) {
             await cache.store(fromSearch, requestedTitle: item.title, requestedYear: item.year)
             return fromSearch
         }
@@ -170,21 +178,24 @@ struct TMDbClient: Sendable {
         return nil
     }
 
-    private func fetchDetails(id: Int) async throws -> TMDbMovie? {
+    private func fetchDetails(id: Int, kind: MediaKind) async throws -> TMDbMovie? {
+        let path = "/\(kind.tmdbPath)/\(id)"
+        let extraFields = kind == .movie ? "credits,release_dates" : "credits,content_ratings,external_ids"
         guard let json = try await get(
-            "/movie/\(id)",
-            query: ["language": language, "append_to_response": "credits,release_dates"],
+            path,
+            query: ["language": language, "append_to_response": extraFields],
             allowNotFound: true
         ) else { return nil }
 
-        var parsed = Self.parseMovie(json)
+        var parsed = Self.parseMovie(json, kind: kind)
         if let movie = parsed, movie.overview.isEmpty, language != "en-US" {
             if let fallback = try await get(
-                "/movie/\(id)",
-                query: ["language": "en-US", "append_to_response": "credits,release_dates"],
+                path,
+                query: ["language": "en-US", "append_to_response": extraFields],
                 allowNotFound: true
-            ), let english = Self.parseMovie(fallback) {
+            ), let english = Self.parseMovie(fallback, kind: kind) {
                 parsed = TMDbMovie(
+                    kind: kind,
                     id: movie.id,
                     title: movie.title.isEmpty ? english.title : movie.title,
                     originalTitle: movie.originalTitle ?? english.originalTitle,
@@ -208,31 +219,33 @@ struct TMDbClient: Sendable {
         return parsed
     }
 
-    private func findMovieID(imdbID: String) async throws -> Int? {
+    private func findID(imdbID: String, kind: MediaKind) async throws -> Int? {
         let encoded = imdbID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? imdbID
         guard let json = try await get(
             "/find/\(encoded)",
             query: ["external_source": "imdb_id", "language": language],
             allowNotFound: true
         ) else { return nil }
-        let results = json["movie_results"] as? [[String: Any]] ?? []
+        let results = json["\(kind.tmdbPath)_results"] as? [[String: Any]] ?? []
         return Self.intValue(results.first?["id"])
     }
 
-    private func searchMovieID(title: String, year: Int?) async throws -> Int? {
+    private func searchID(title: String, year: Int?, kind: MediaKind) async throws -> Int? {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
         var query = ["query": trimmed, "include_adult": "false", "language": language]
-        if let year, year > 1880 { query["year"] = String(year) }
-        var candidates = (try await get("/search/movie", query: query)?["results"] as? [[String: Any]]) ?? []
+        let path = "/search/\(kind.tmdbPath)"
+        let yearKey = kind == .movie ? "year" : "first_air_date_year"
+        if let year, year > 1880 { query[yearKey] = String(year) }
+        var candidates = (try await get(path, query: query)?["results"] as? [[String: Any]]) ?? []
 
         if candidates.isEmpty, year != nil {
-            query.removeValue(forKey: "year")
-            candidates = (try await get("/search/movie", query: query)?["results"] as? [[String: Any]]) ?? []
+            query.removeValue(forKey: yearKey)
+            candidates = (try await get(path, query: query)?["results"] as? [[String: Any]]) ?? []
         }
 
-        return Self.bestMatchID(in: candidates, title: trimmed, year: year)
+        return Self.bestMatchID(in: candidates, title: trimmed, year: year, kind: kind)
     }
 
     private func get(
@@ -276,18 +289,20 @@ struct TMDbClient: Sendable {
         return object
     }
 
-    static func parseMovie(_ json: [String: Any]) -> TMDbMovie? {
+    static func parseMovie(_ json: [String: Any], kind: MediaKind = .movie) -> TMDbMovie? {
         guard let id = intValue(json["id"]), id > 0 else { return nil }
-        let title = (json["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (json[kind.tmdbTitleKey] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
 
-        let rawOriginal = (json["original_title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawOriginal = (json[kind.tmdbOriginalTitleKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let originalTitle = (rawOriginal?.isEmpty == false && rawOriginal != title) ? rawOriginal : nil
         let overview = (json["overview"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let tagline = (json["tagline"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let releaseDate = (json["release_date"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let releaseDate = (json[kind.tmdbDateKey] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let year = releaseDate.count >= 4 ? Int(releaseDate.prefix(4)).flatMap { $0 > 1880 ? $0 : nil } : nil
-        let runtime = intValue(json["runtime"]).flatMap { $0 > 0 ? $0 : nil }
+        let runtime = kind == .movie
+            ? intValue(json["runtime"]).flatMap { $0 > 0 ? $0 : nil }
+            : (json["episode_run_time"] as? [Int])?.first(where: { $0 > 0 })
         let voteAverage = doubleValue(json["vote_average"])
         let voteCount = intValue(json["vote_count"]) ?? 0
         let genres = (json["genres"] as? [[String: Any]] ?? [])
@@ -313,15 +328,17 @@ struct TMDbClient: Sendable {
             .filter { !$0.isEmpty }
         let topCast = Array(castMembers.prefix(5))
 
-        let releaseDates = json["release_dates"] as? [String: Any] ?? [:]
-        let certification = extractCertification(from: releaseDates["results"] as? [[String: Any]] ?? [])
+        let ratings = json[kind == .movie ? "release_dates" : "content_ratings"] as? [String: Any] ?? [:]
+        let certification = extractCertification(from: ratings["results"] as? [[String: Any]] ?? [], kind: kind)
 
         let posterPath = (json["poster_path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let backdropPath = (json["backdrop_path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawIMDb = (json["imdb_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let imdbFields = kind == .movie ? json : (json["external_ids"] as? [String: Any] ?? [:])
+        let rawIMDb = (imdbFields["imdb_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let imdbID = (rawIMDb?.isEmpty == false) ? rawIMDb : nil
 
         return TMDbMovie(
+            kind: kind,
             id: id,
             title: title,
             originalTitle: originalTitle,
@@ -342,14 +359,19 @@ struct TMDbClient: Sendable {
         )
     }
 
-    private static func extractCertification(from countries: [[String: Any]]) -> String? {
+    private static func extractCertification(from countries: [[String: Any]], kind: MediaKind) -> String? {
         var preferredCodes = [String]()
         if let local = Locale.current.region?.identifier, !local.isEmpty {
             preferredCodes.append(local.uppercased())
         }
         if !preferredCodes.contains("US") { preferredCodes.append("US") }
 
-        let pickCert = { (entries: [[String: Any]]) -> String? in
+        let pickCert = { (country: [String: Any]) -> String? in
+            if kind == .tvShow {
+                let rating = (country["rating"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return rating?.isEmpty == false ? rating : nil
+            }
+            let entries = country["release_dates"] as? [[String: Any]] ?? []
             // Prefer theatrical (3), then digital/limited/physical/premiere, then any non-empty cert.
             let priority = [3, 2, 4, 5, 6, 1]
             let sorted = entries.sorted { lhs, rhs in
@@ -366,12 +388,12 @@ struct TMDbClient: Sendable {
 
         for code in preferredCodes {
             if let country = countries.first(where: { ($0["iso_3166_1"] as? String)?.uppercased() == code }),
-               let cert = pickCert(country["release_dates"] as? [[String: Any]] ?? []) {
+               let cert = pickCert(country) {
                 return cert
             }
         }
         for country in countries {
-            if let cert = pickCert(country["release_dates"] as? [[String: Any]] ?? []) {
+            if let cert = pickCert(country) {
                 return cert
             }
         }
@@ -391,15 +413,15 @@ struct TMDbClient: Sendable {
         return (trimmed, nil)
     }
 
-    private static func bestMatchID(in candidates: [[String: Any]], title: String, year: Int?) -> Int? {
+    private static func bestMatchID(in candidates: [[String: Any]], title: String, year: Int?, kind: MediaKind) -> Int? {
         let target = normalizeTitle(title)
         var best: (id: Int, score: Double)?
 
         for candidate in candidates {
             guard let id = intValue(candidate["id"]), id > 0 else { continue }
-            let candTitle = normalizeTitle(candidate["title"] as? String ?? "")
-            let candOriginal = normalizeTitle(candidate["original_title"] as? String ?? "")
-            let release = candidate["release_date"] as? String ?? ""
+            let candTitle = normalizeTitle(candidate[kind.tmdbTitleKey] as? String ?? "")
+            let candOriginal = normalizeTitle(candidate[kind.tmdbOriginalTitleKey] as? String ?? "")
+            let release = candidate[kind.tmdbDateKey] as? String ?? ""
             let candYear = release.count >= 4 ? Int(release.prefix(4)) : nil
             let popularity = doubleValue(candidate["popularity"]) ?? 0
             let votes = intValue(candidate["vote_count"]) ?? 0

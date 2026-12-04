@@ -1,5 +1,9 @@
 import SwiftUI
 
+private extension MediaKind {
+    var resultAction: String { self == .movie ? "Select sources" : "Open on TV" }
+}
+
 struct MovieResultRow: View {
     @ObservedObject var model: DeckModel
     let movie: Movie
@@ -23,7 +27,7 @@ struct MovieResultRow: View {
                 .frame(width: 68, height: 102)
             }
             .buttonStyle(.plain)
-            .help("View movie details")
+            .help("View \(movie.kind.singular) details")
             .accessibilityLabel("\(movie.displayTitle) poster, view details")
 
             VStack(alignment: .leading, spacing: 6) {
@@ -55,7 +59,7 @@ struct MovieResultRow: View {
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle(Ink.muted)
-                        .help("Movie details")
+                        .help("View \(movie.kind.singular) details")
                         .accessibilityLabel("Details for \(movie.displayTitle)")
 
                         watchlistButton
@@ -80,7 +84,7 @@ struct MovieResultRow: View {
                             .accessibilityLabel("Remove \(movie.displayTitle) from \(currentList.name)")
                         }
 
-                        Button("Select sources", action: onSelectSources)
+                        Button(movie.kind.resultAction, action: onSelectSources)
                             .disabled(model.launching || !model.ready)
                             .help(selectSourcesHelp)
                     }
@@ -109,9 +113,11 @@ struct MovieResultRow: View {
     }
 
     private var selectSourcesHelp: String {
-        if model.client == nil { return "Connect to Kodi to select sources on your TV" }
+        if model.client == nil { return "Connect to Kodi to open this title on your TV" }
         if !model.ready { return "\(model.addon.rawValue) is not enabled on this Kodi device" }
-        return "Open source picker in \(model.addon.rawValue) on Kodi"
+        return movie.kind == .movie
+            ? "Open source picker in \(model.addon.rawValue) on Kodi"
+            : "Browse episodes in \(model.addon.rawValue) on Kodi"
     }
 
     private var watchlistButton: some View {
@@ -135,7 +141,7 @@ struct MovieResultRow: View {
     }
 
     private var watchlistHelp: String {
-        if !model.hasTraktAuth { return "Connect Trakt to add movies to your Watchlist" }
+        if !model.hasTraktAuth { return "Connect Trakt to add titles to your Watchlist" }
         return inWatchlist ? "Remove \(movie.displayTitle) from Trakt Watchlist" : "Add \(movie.displayTitle) to Trakt Watchlist"
     }
 
@@ -156,7 +162,7 @@ struct MovieResultRow: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(model.hasTraktAuth ? "Add or remove from Trakt lists" : "Connect Trakt to add movies to your lists")
+        .help(model.hasTraktAuth ? "Add or remove from Trakt lists" : "Connect Trakt to add titles to your lists")
         .accessibilityLabel("Trakt lists for \(movie.displayTitle)")
     }
 
@@ -287,7 +293,7 @@ struct MovieDetailSheet: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Close movie details")
+                .accessibilityLabel("Close \(movie.kind.singular) details")
             }
 
             ScrollView {
@@ -324,7 +330,7 @@ struct MovieDetailSheet: View {
 
                             VStack(alignment: .leading, spacing: 9) {
                                 HStack(spacing: 10) {
-                                    Button("Select sources") {
+                                    Button(movie.kind.resultAction) {
                                         onSelectSources()
                                         dismiss()
                                     }
