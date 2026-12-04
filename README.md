@@ -102,6 +102,15 @@ On the device running Kodi:
 Requires **macOS 14.0+** (Apple Silicon & Intel Universal build).
 
 - **Option A — Download Release (`.dmg` or `.pkg`):** Grab `Kodi-Deck-*.dmg` (drag `Kodi Deck.app` to Applications) or `Kodi-Deck-*.pkg` (installer) from [Releases](https://github.com/StitchxDev/KodiDeck/releases/latest).
+
+**Opening Kodi Deck for the first time**
+
+1. Open **Kodi Deck** from **Applications**. If macOS says Apple could not verify it, dismiss the alert.
+2. Go to **System Settings → Privacy & Security** and scroll down to **Security**. On macOS 27, click **Open** there to see **Open Anyway**. On earlier versions, look for **Open Anyway** beside Kodi Deck.
+3. Choose **Open Anyway** and confirm when prompted. macOS remembers your choice for this copy.
+
+If macOS blocks the PKG itself, follow the same steps for the installer first. If the button is missing, try opening the same item again and check Security within about an hour. On a managed Mac, ask your administrator. On a personal Mac, building from source is another option. [Apple Support](https://support.apple.com/en-us/102445)
+
 - **Option B — Xcode (16+):** Clone `https://github.com/StitchxDev/KodiDeck.git`, open `Kodi Deck.xcodeproj`, select **My Mac**, and run the **Kodi Deck** scheme.
 - **Option C — Terminal Release Build:** Build and copy `Kodi Deck.app` straight to `/Applications`:
 
@@ -115,7 +124,6 @@ ditto "/tmp/kodi-deck-build/Build/Products/Release/Kodi Deck.app" "/Applications
 > [!NOTE]
 > The Xcode target uses local ad-hoc signing (`Sign to Run Locally`), so it builds without a paid Apple Developer account.
 >
-> - **First launch gate:** If macOS blocks opening the app, go to **System Settings → Privacy & Security** and click **Open Anyway**.
 > - **Local Network permission after rebuilds:** If local connections fail with an offline/local-network error after rebuilding, toggle **Kodi Deck** off and back on under **System Settings → Privacy & Security → Local Network**.
 
 ### 3. Connect from Kodi Deck

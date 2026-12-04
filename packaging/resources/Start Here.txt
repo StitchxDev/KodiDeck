@@ -1,0 +1,17 @@
+Opening Kodi Deck for the first time
+
+1. If you opened the disk image, drag Kodi Deck to Applications. If you opened the installer, finish installing. Then open Kodi Deck from Applications.
+
+2. If macOS says Apple could not verify Kodi Deck, dismiss the alert. Open System Settings → Privacy & Security and scroll down to Security.
+
+3. Look for Kodi Deck. On macOS 27, click Open in the Security section to see Open Anyway. On earlier versions, Open Anyway may appear directly beside the blocked app. Choose Open Anyway and confirm when prompted. macOS remembers your choice for this copy.
+
+If the installer itself is blocked, follow steps 2 and 3 for the installer first.
+
+If the button is missing, try opening the same app or installer again and return to Security. Apple makes the option available for about an hour after an attempt. On a managed Mac, ask your administrator. On a personal Mac, you can also build Kodi Deck locally using the Xcode instructions in the project README.
+
+Apple’s guide
+https://support.apple.com/en-us/102445
+
+Kodi Deck installation and build instructions
+https://github.com/StitchxDev/KodiDeck#2-install-or-build-on-macos

@@ -73,6 +73,7 @@ jobs:
 
           # Create DMG (drag-and-drop to /Applications)
           ditto "$APP_PATH" "$DMG_STAGE/Kodi Deck.app"
+          cp "packaging/resources/Start Here.txt" "$DMG_STAGE/"
           ln -s /Applications "$DMG_STAGE/Applications"
           hdiutil create -volname "Kodi Deck ${VERSION}" \
             -srcfolder "$DMG_STAGE" \
@@ -84,6 +85,9 @@ jobs:
             --identifier "io.kodideck.remote" \
             --version "$VERSION" \
             --install-location "/Applications" \
+            "build/KodiDeck-component.pkg"
+          productbuild --distribution packaging/Distribution.xml \
+            --resources packaging/resources --package-path build \
             "$DIST_DIR/Kodi-Deck-${VERSION}.pkg"
 
           DMG_SHA=$(shasum -a 256 "$DIST_DIR/Kodi-Deck-${VERSION}.dmg" | awk '{print $1}')
@@ -124,7 +128,15 @@ jobs:
           - **`Kodi-Deck-{version}.dmg`** — Disk image with `Kodi Deck.app` (drag into **Applications**).
           - **`Kodi-Deck-{version}.pkg`** — Standard macOS installer package placing `Kodi Deck.app` in `/Applications`.
 
-          > **First-launch macOS note:** This build is ad-hoc signed without a paid Apple Developer ID certificate. If Gatekeeper displays a verification dialog on first open, go to **System Settings → Privacy & Security** and click **Open Anyway**. Grant **Local Network** permission if macOS prompts.
+          ### Opening Kodi Deck for the first time
+
+          1. Open **Kodi Deck** from **Applications**. If macOS says Apple could not verify it, dismiss the alert.
+          2. Go to **System Settings → Privacy & Security** and scroll down to **Security**. On macOS 27, click **Open** there to see **Open Anyway**. On earlier versions, look for **Open Anyway** beside Kodi Deck.
+          3. Choose **Open Anyway** and confirm when prompted. macOS remembers your choice for this copy.
+
+          If macOS blocks the PKG itself, follow the same steps for the installer first. If the button is missing, try opening the same item again and check Security within about an hour. On a managed Mac, ask your administrator. On a personal Mac, you can also follow the Xcode build instructions in the project README. [Apple Support](https://support.apple.com/en-us/102445)
+
+          Allow **Local Network** access when Kodi Deck asks to connect to Kodi.
 
           ### SHA-256 Checksums
           ```text

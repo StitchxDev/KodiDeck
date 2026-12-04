@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+    <title>Kodi Deck</title>
+    <welcome file="Start Here.txt" mime-type="text/plain"/>
+    <options customize="never" hostArchitectures="arm64,x86_64"/>
+    <choices-outline>
+        <line choice="app"/>
+    </choices-outline>
+    <choice id="app" visible="false">
+        <pkg-ref id="io.kodideck.remote"/>
+    </choice>
+    <pkg-ref id="io.kodideck.remote">KodiDeck-component.pkg</pkg-ref>
+</installer-gui-script>
